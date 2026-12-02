@@ -204,6 +204,109 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .hero .lede { font-size: 17px; color: var(--ink-2); }
 .hero-lib { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
 .hero-lib .btn { text-decoration: none; color: var(--ink); font-weight: 600; }
+.hero-cta { margin-top: 10px; }
+.hero-cta .btn { text-decoration: none; white-space: normal; }
+
+/* ---------- interval explorer ---------- */
+
+/* Map shading: one blue ramp in five price steps (validated as an ordinal ramp against both
+   surfaces); dark mode runs the same hue from deep to light. */
+:root {
+  --map-b0: #86b6ef; --map-b1: #5598e7; --map-b2: #2a78d6; --map-b3: #1c5cab; --map-b4: #104281;
+  --map-none: var(--surface-2); --map-wait: var(--surface-2); --map-seam: var(--surface);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --map-b0: #184f95; --map-b1: #256abf; --map-b2: #3987e5; --map-b3: #6da7ec; --map-b4: #9ec5f4;
+  }
+}
+:root[data-theme="dark"] { --map-b0: #184f95; --map-b1: #256abf; --map-b2: #3987e5; --map-b3: #6da7ec; --map-b4: #9ec5f4; }
+
+.ex-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 861px) { .ex-map-card { position: sticky; top: calc(var(--topbar-h, 64px) + 12px); } }
+@media (max-width: 860px) { .ex-layout { grid-template-columns: 1fr; } }
+.ex-map-card { margin: 0; padding: 14px 16px; }
+.ex-map { display: block; width: 100%; max-width: 340px; height: auto; margin: 0 auto; touch-action: manipulation; }
+.ex-zone { fill: var(--map-wait); stroke: var(--map-seam); stroke-width: 1; stroke-linejoin: round; transition: fill 0.2s; }
+.ex-zone[data-bin="b0"] { fill: var(--map-b0); }
+.ex-zone[data-bin="b1"] { fill: var(--map-b1); }
+.ex-zone[data-bin="b2"] { fill: var(--map-b2); }
+.ex-zone[data-bin="b3"] { fill: var(--map-b3); }
+.ex-zone[data-bin="b4"] { fill: var(--map-b4); }
+.ex-zone[data-bin="none"] { fill: var(--map-none); }
+/* The chosen zone: an ink outline, so the fill is free to carry the price. */
+.ex-zone.on { stroke: var(--ink); stroke-width: 2.2; paint-order: stroke; }
+.ex-map.live .ex-zone, .ex-map.live .ex-label { cursor: pointer; }
+@media (hover: hover) { .ex-map.live .ex-zone:hover { stroke: var(--ink); stroke-width: 1.4; } }
+.ex-zones .ex-zone.on { filter: drop-shadow(0 1px 2px rgba(11, 11, 11, 0.25)); }
+.ex-label text { text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; }
+.ex-code { font: 700 12.5px var(--font); fill: var(--ink); letter-spacing: 0.02em; }
+.ex-val { font: 600 11px var(--font); fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ex-label.on .ex-code { font-size: 14px; }
+.ex-leader { stroke: var(--muted); stroke-width: 0.8; }
+.ex-legend { margin-top: 10px; }
+.ex-legend-title { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.ex-legend-title span { display: block; font-weight: 400; color: var(--muted); }
+.ex-keys { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--ink-2); }
+.ex-keys li { display: inline-flex; align-items: center; gap: 5px; }
+.ex-key { width: 14px; height: 10px; border-radius: 3px; background: var(--map-none); border: 1px solid var(--border); }
+.ex-key[data-bin="b0"] { background: var(--map-b0); }
+.ex-key[data-bin="b1"] { background: var(--map-b1); }
+.ex-key[data-bin="b2"] { background: var(--map-b2); }
+.ex-key[data-bin="b3"] { background: var(--map-b3); }
+.ex-key[data-bin="b4"] { background: var(--map-b4); }
+.ex-map-card figcaption { margin-top: 10px; font-size: 12px; }
+
+.ex-controls { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; }
+.ex-controls label { display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+.ex-controls input[type="date"] {
+  font: inherit; font-size: 14px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; min-height: 36px;
+}
+.ex-step { display: inline-flex; gap: 2px; }
+.ex-step .btn.ghost { min-width: 36px; justify-content: center; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+#ex-when { margin-top: 20px; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+/* The heading takes the focus only to start a screen reader there; it is not a control. */
+#ex-when:focus, #ex-when:focus-visible { outline: none; }
+#ex-local { margin-top: 2px; }
+.ex-msg { margin-top: 12px; font-size: 15px; }
+.ex-msg:empty { display: none; }
+
+.ex-strip-box { margin-top: 14px; border-top: 1px solid var(--grid); padding-top: 12px; }
+.ex-strip-box.off { display: none; }
+.ex-strip-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.ex-strip-head h4 { font-size: 13px; font-weight: 650; color: var(--ink-2); margin: 0; }
+.ex-strip-head .legend { margin: 0; }
+.ex-strip-head .legend span { display: inline-flex; align-items: center; gap: 5px; }
+.ex-strip { margin-top: 4px; }
+.ex-strip svg { display: block; width: 100%; }
+.ex-strip-on { fill: var(--accent-wash); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 2; }
+.ex-strip .ex-grid { stroke: var(--grid); }
+.ex-strip .ex-tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ex-strip-hit { cursor: pointer; }
+
+.ex-cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 14px; }
+.ex-cmp:empty { display: none; }
+.ex-src { background: var(--surface-2); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.ex-src header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ex-src h4 { font-size: 15px; font-weight: 650; margin: 0; }
+.ex-cap { font-size: 12px; color: var(--ink-2); margin-top: 10px; }
+.ex-big { font-size: 26px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.ex-big small { font-size: 13px; font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+.ex-detail { font-size: 12.5px; color: var(--ink-2); margin-top: 4px; }
+.ex-src dl { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--border); display: grid; gap: 8px; }
+.ex-src dt { font-size: 12px; color: var(--ink-2); }
+.ex-src dd { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ex-src b { font-weight: 650; }
+.ex-events { margin: 2px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ex-events li { position: relative; padding-left: 14px; }
+.ex-events li::before { content: ""; position: absolute; left: 1px; top: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--down); }
+.ex-events time { display: block; font-size: 12px; color: var(--muted); }
+.ex-notes { padding-left: 18px; }
+.ex-notes li + li { margin-top: 4px; }
+.ex-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+#ex-link { overflow-wrap: anywhere; }
 
 .sample-note {
   margin-top: 24px; padding: 10px 14px; border-left: 3px solid var(--amber); background: var(--warn-bg);
@@ -211,7 +314,9 @@ code { font-family: var(--mono); font-size: 0.9em; }
 }
 .sample-note:empty { display: none; }
 .sample-note b { font-weight: 650; }
-.sample-note + .stats, .sample-note + .scope, .scope + .stats { margin-top: 12px; }
+.sample-note + .findings { margin-top: 12px; }
+.findings + .stats { margin-top: 16px; }
+.stats + .scope { margin-top: 12px; }
 .scope {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 24px 0 0;
 }
@@ -224,7 +329,14 @@ code { font-family: var(--mono); font-size: 0.9em; }
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 28px;
 }
 @media (max-width: 900px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 420px) { .stats { grid-template-columns: 1fr; } }
+/* Two tiles a row even on a phone: one a row made four screens of tiles before the findings. */
+@media (max-width: 420px) {
+  .stats { gap: 8px; }
+  .stat { padding: 12px 14px; }
+  .stat .v { font-size: 24px; }
+  .stat .v small { font-size: 13px; }
+  .stat .s { font-size: 12.5px; }
+}
 .stat {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 16px 18px; box-shadow: var(--shadow); margin: 0;
@@ -258,6 +370,25 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .howto b { font-weight: 650; }
 .small { font-size: 12.5px; }
 
+/* Reference text folded under a toggle: in the HTML for readers without JavaScript and for
+   search engines, opened by find-in-page, and one click away for everyone else. */
+details.fold { margin-top: 12px; }
+details.fold > summary {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none;
+  font-size: 14px; font-weight: 600; color: var(--accent); border-radius: 6px; padding: 2px 0;
+}
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before {
+  content: ""; width: 6px; height: 6px; margin: 0 2px; border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s;
+}
+details.fold[open] > summary::before { transform: rotate(45deg); }
+details.fold > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+details.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { details.fold > summary::before { transition: none; } }
+.method details.fold > p { margin-top: 10px; }
+.section-head details.fold > p { margin-top: 8px; color: var(--ink-2); max-width: 72ch; }
+
 .glossary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; margin: 14px 0 0; }
 @media (max-width: 760px) { .glossary { grid-template-columns: 1fr; } }
 .glossary div { min-width: 0; }
@@ -266,42 +397,63 @@ code { font-family: var(--mono); font-size: 0.9em; }
 
 /* ---------- right now ---------- */
 
-.now-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-@media (max-width: 1180px) { .now-grid { grid-template-columns: 1fr; } }
+/* The board takes the full width, so each source's cell fits on two lines; the recent changes
+   follow under it. */
+.grid-2.now-grid { grid-template-columns: minmax(0, 1fr); }
 .table-scroll.board-scroll { margin-top: 12px; max-height: none; }
-table.board td { vertical-align: top; padding: 9px 12px; white-space: normal; min-width: 120px; }
-table.board th.zone-col, table.board td.zone-col { width: 72px; }
-table.board td.zone-col b { display: block; }
+table.board td { vertical-align: middle; padding: 8px 12px; white-space: normal; min-width: 150px; }
+table.board th.zone-col, table.board td.zone-col { width: 84px; min-width: 0; }
+table.board td.zone-col b { display: inline; }
 table.board td.zone-col span { font-size: 12px; color: var(--muted); }
+table.board td.zone-col .zd-country { margin-left: 6px; }
 /* Each board row opens the zone panel; the zone cell is its keyboard target. */
 table.board tr.zd-row { cursor: pointer; }
 table.board tr.zd-row:hover td { background: var(--row-hover); }
 .zd-open { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; display: block; }
 .zd-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
-table.board td.zone-col .zd-more { display: block; margin-top: 4px; color: var(--accent); font-size: 12px; }
-/* On a phone each zone is a block with one line per source, instead of columns cut off at
-   the edge of the screen. The source name comes from the cell's data-label. */
+table.board td.zone-col .zd-more { display: block; margin-top: 2px; color: var(--accent); }
+/* A cell is two lines, price and change over interval and age, with the four-hour line beside them. */
+.px-cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; max-width: 360px; }
+.px-cell > .spark { grid-column: 2; grid-row: 1 / span 2; }
+.px-cell > .px-line, .px-cell > .px-meta { grid-column: 1; }
+.px-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 1px; }
+.px-meta .px-sub { margin: 0; }
+.px-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.px-tags .badge { margin: 0; }
+.px-age::before, .px-who::before { content: "· "; }
+/* On a phone the board stays a table, one column per source so the sources line up: the zone's
+   country, the four-hour line, the percentage and the TSO's name give way to fit the width. */
 @media (max-width: 600px) {
-  table.board, table.board tbody, table.board tr, table.board td { display: block; width: auto; }
-  table.board thead { display: none; }
-  table.board tr.zd-row { padding: 6px 12px 8px; border-bottom: 1px solid var(--grid); }
-  table.board tr.zd-row:last-child { border-bottom: 0; }
-  table.board tr.zd-row:hover td { background: none; }
-  table.board tr.zd-row:hover { background: var(--row-hover); }
-  table.board td { min-width: 0; padding: 6px 0; border-bottom: 0; }
-  table.board td.zone-col .zd-open { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 4px 0; }
-  table.board td.zone-col .zd-open span { font-size: 13px; }
-  table.board td.zone-col .zd-more { margin: 0 0 0 auto; font-size: 13px; white-space: nowrap; }
-  table.board td[data-label] { position: relative; padding-left: 96px; }
-  table.board td[data-label]::before {
-    content: attr(data-label); position: absolute; left: 0; top: 9px; width: 88px;
-    font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em;
-  }
+  /* Columns size to their content: an unusually long price widens its column instead of running
+     into the next one, and the board then scrolls inside its own box with the zone column kept in view. */
+  table.board { table-layout: auto; width: 100%; }
+  table.board td.zone-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  table.board th.zone-col { left: 0; z-index: 2; }
+  .px-cell .px { white-space: nowrap; }
+  table.board th.zone-col, table.board td.zone-col { width: 44px; }
+  table.board th { white-space: normal; }
+  table.board td { min-width: 0; padding: 7px 4px; }
+  table.board td:first-child { padding-left: 8px; }
+  .board .th-pad { padding: 8px 4px; font-size: 11px; line-height: 1.25; }
+  .board th .src { letter-spacing: 0; }
+  .board th .src svg { display: none; }
+  .board th:first-child .th-pad { padding-left: 8px; }
+  table.board td.zone-col .zd-country, table.board td.zone-col .zd-more { display: none; }
+  .px-cell, .px-meta { display: block; }
+  .px-cell > .spark, .px-who, .px-cell .chg .pc { display: none; }
+  .px-age { display: block; }
+  .px-age::before { content: none; }
+  .px-cell .px-line { gap: 2px 6px; }
+  .px-cell .px { font-size: 15px; }
+  .px-cell .chg { font-size: 11px; padding: 0 4px; white-space: normal; flex-wrap: wrap; column-gap: 3px; max-width: 100%; }
+  .px-tags { display: flex; margin-top: 3px; }
+  .px-tags .badge { white-space: normal; }
+  .badge-more { display: none; }
 }
 .px-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.px { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.px { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 .px-sub { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
-.spark { display: block; margin-top: 4px; }
+.spark { display: block; }
 .chg {
   display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; white-space: nowrap;
   padding: 1px 6px; border-radius: 5px; font-variant-numeric: tabular-nums;
@@ -338,7 +490,8 @@ table.board td.zone-col .zd-more { display: block; margin-top: 4px; color: var(-
 
 /* ---------- data section ---------- */
 
-.data-grid { margin-top: 16px; }
+/* Each card keeps its own height: with the field table folded, a stretched card is mostly empty. */
+.data-grid { margin-top: 16px; align-items: start; }
 .downloads { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .downloads a.btn { text-decoration: none; color: var(--ink); font-family: var(--mono); font-size: 13px; }
 .table-scroll.dict { margin-top: 12px; max-height: none; }
@@ -695,4 +848,8 @@ td .muted, .muted { color: var(--muted); }
   body { background: #fff; }
   .card, .stat, .findings { box-shadow: none; }
   .table-scroll { max-height: none; }
+  /* Folded text prints in full; the script also opens the folds before printing, for browsers
+     without ::details-content. */
+  details.fold::details-content { content-visibility: visible; display: block; }
+  details.fold > summary { display: none; }
 }

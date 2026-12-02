@@ -15,6 +15,13 @@ history it rests on.
 
 ## What the site shows
 
+- An explorer for one bidding zone and one UTC quarter-hour. A map of the 12 zones, shaded by
+  each zone's eSett price at the chosen interval, or a list picks the zone; every source's latest
+  imbalance price is shown side by side, with the first value and time the collector observed
+  where the public files record them, each change it observed afterwards, and the three hours
+  either side. The address names the zone and interval (`/#explore?zone=SE3&start=2026-11-30T12:15Z`),
+  so a link reopens the same view, and the view downloads as CSV. An interval outside the 7 days
+  the files keep is named as such, never replaced by another.
 - Headline figures and a short list of findings, computed from the current data. The page
   states when collection started and keeps the two scopes apart: the figures use a rolling
   7-day window (plus up to 30 closed UTC days in the daily view), while the collector keeps
@@ -60,6 +67,26 @@ after the tests have passed on `main` (or when run by hand).
 
 The site is not affiliated with any of these organisations. The price data belongs to its
 providers under their licences; the code in this repository is MIT-licensed (see LICENSE).
+
+## Zone map
+
+The bidding-zone map is inline SVG in `index.html`, written by `scripts/build_zone_map.py` from
+the zone outlines in [entsoe-py](https://github.com/EnergieID/entsoe-py/tree/master/entsoe/geo)
+(MIT licence, copyright EnergieID cvba-so; drawn from [Natural Earth](https://www.naturalearthdata.com/),
+NVE's price-area data for Norway and Svenska kraftnät's elområden map for Sweden). The script
+projects the outlines, gives each overlap along a national border to one country, simplifies each
+country's zones together so they keep one shared border, and fails if a reference town in any zone
+lands outside it. The outlines are approximate and leave out Bornholm and Åland; their licences
+are in `THIRD_PARTY_NOTICES.md`. To rebuild it
+(needs `shapely`, build time only):
+
+```
+python scripts/build_zone_map.py <entsoe-py>/entsoe/geo/geojson          # writes index.html
+python scripts/build_zone_map.py <entsoe-py>/entsoe/geo/geojson --check  # only compares
+```
+
+`tests/test_zone_map.py` checks the map as shipped, without shapely: one outline and label per
+zone, every reference town inside its own zone, and the size and credits.
 
 ## Run locally
 

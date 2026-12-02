@@ -248,10 +248,11 @@
       (p != null && dir !== "flat" ? '<span class="pc">' + (p > 0 ? "+" : "−") + Math.abs(p * 100).toFixed(Math.abs(p) < 0.1 ? 1 : 0) + "%</span>" : "") +
       "</span>";
   }
-  function sparkline(values) {
+  function sparkline(values, w, h) {
     var v = (values || []).filter(function (x) { return x != null; });
     if (v.length < 2) return "";
-    var w = 96, h = 26, pad = 3;
+    var pad = 3;
+    w = w || 96; h = h || 26;
     var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), span = hi - lo || 1;
     var pts = v.map(function (x, i) {
       return [pad + i * (w - 2 * pad) / (v.length - 1), pad + (hi - x) * (h - 2 * pad) / span];
@@ -399,7 +400,8 @@
   function hbars(el, rows, opt) {
     if (!rows.length) { el.innerHTML = '<p class="empty-chart">' + esc(opt.empty) + "</p>"; return; }
     var W = Math.max(280, el.clientWidth), AX = 26, BAR = 12;
-    var L = Math.min(170, Math.round(W * 0.38)), VAL = Math.min(130, Math.round(W * 0.3));
+    /* Wider screens give long labels more room; narrower ones keep the earlier share. */
+    var L = Math.max(Math.min(170, Math.round(W * 0.38)), Math.min(230, Math.round(W * 0.3))), VAL = Math.min(130, Math.round(W * 0.3));
     /* When the longest label does not fit beside the bars, every label goes above its bar. */
     var g2 = (hbars.canvas = hbars.canvas || document.createElement("canvas")).getContext("2d");
     g2.font = "12.5px " + getComputedStyle(el).fontFamily;
@@ -978,9 +980,11 @@
         ". Every version is kept; this page publishes only the 7-day window and up to 30 closed UTC days.</dd></div>" +
       "<div><dt>Figures on this page</dt><dd>" + (c.full ? "Rolling 7-day window" : "Everything collected so far, less than the 7-day window") +
         ": <b>" + esc(at(start)) + "</b> to <b>" + esc(at(end)) + "</b>" +
-        (sample ? " · " + sample : "") + ".</dd></div>";
+        (sample ? " · " + sample : "") + "." + (c.full ? seen : "") + "</dd></div>";
+    /* A full window needs no warning, so the note about collection times joins the scope lines
+       instead of standing out as a callout. */
     $("sample-note").innerHTML = c.full
-      ? seen.trim()
+      ? ""
       : !c.since
         ? "<b>Early observations, not established patterns.</b> The data does not say when collection started, so how much history the figures rest on is unknown" +
           (sample ? " (" + sample + ")" : "") + "." + seen
@@ -1255,7 +1259,7 @@
       var entries = now.filter(function (e) { return e.zone === z; });
       var newest = entries.reduce(function (m, e) { return !m || e.interval_start > m.interval_start ? e : m; }, null);
       return '<tr class="zd-row" data-zone="' + esc(z) + '"><td class="zone-col"><button type="button" class="zd-open" aria-label="Open ' +
-        esc(z) + ' details"><b>' + esc(z) + "</b><span>" + esc(country(z)) + '</span><span class="zd-more">Details ›</span></button></td>' + cats.map(function (c) {
+        esc(z) + ' details"><b>' + esc(z) + '</b><span class="zd-country">' + esc(country(z)) + '</span><span class="zd-more">Details ›</span></button></td>' + cats.map(function (c) {
         var e = entries.filter(function (x) { return cat(x.source) === c; })[0];
         var lab = ' data-label="' + esc(CAT_LABEL[c]) + '"';
         if (!e) return '<td class="muted"' + lab + ">—</td>";
@@ -1264,12 +1268,16 @@
         var limit = p95[e.source + "|" + z];
         var late = limit != null && e.minutes_since_end > limit + 30;
         var isNewest = entries.length > 1 && e === newest && entries.filter(function (x) { return x.interval_start === e.interval_start; }).length === 1;
-        return "<td" + lab + '><div class="px-line"><span class="px">' + fmtPrice(e.price) + (zero ? "*" : "") + "</span>" +
-          chg(e.prev_price, e.price, { minBase: 10 }) + "</div>" + sparkline(e.recent) +
-          '<span class="px-sub">For ' + esc(fmtTime(e.interval_start, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })) +
-          " · " + esc(fmtDur(e.minutes_since_end)) + " ago" + (cat(e.source) === "tso" ? " · " + esc(SRC_LABEL[e.source]) : "") + "</span>" +
-          (isNewest ? '<span class="badge newest">Newest</span> ' : "") +
-          (late ? '<span class="badge late" title="Older than this source usually is">⚠ Later than usual</span>' : "") + "</td>";
+        /* Two lines per cell: price and change, then the interval and its age; the four-hour
+           line sits beside them. On a phone the change, the line and the TSO's name give way. */
+        var tags = (isNewest ? '<span class="badge newest">Newest</span>' : "") +
+          (late ? '<span class="badge late" title="Older than this source usually is">⚠ Later<span class="badge-more"> than usual</span></span>' : "");
+        return "<td" + lab + '><div class="px-cell"><div class="px-line"><span class="px">' + fmtPrice(e.price) + (zero ? "*" : "") + "</span>" +
+          chg(e.prev_price, e.price, { minBase: 10 }) + "</div>" + sparkline(e.recent, 64, 22) +
+          '<div class="px-meta"><span class="px-sub"><span class="px-at">' + esc(fmtTime(e.interval_start, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })) +
+          '</span> <span class="px-age">' + esc(fmtDur(e.minutes_since_end)) + " ago</span>" +
+          (cat(e.source) === "tso" ? ' <span class="px-who">' + esc(SRC_LABEL[e.source]) + "</span>" : "") + "</span>" +
+          (tags ? '<span class="px-tags">' + tags + "</span>" : "") + "</div></div></td>";
       }).join("") + "</tr>";
     }).join("");
     table.innerHTML = head + "<tbody>" + body + "</tbody>";
@@ -1278,7 +1286,7 @@
       ? "* No other source shows 0.00 for this interval. For Finland, eSett’s first figure can be a stand-in that is replaced later. "
       : "* In this data, eSett values of 0.00 have often been replaced by a different value later. ") : "") +
       "Click a zone for its last 7 days from every source. " +
-      "The change is against the interval before; the line shows up to the last 4 hours. " +
+      "The change is against the interval before; the line beside it (on wider screens) shows up to the last 4 hours. " +
       "Times are when each 15-minute interval started, and how long ago it ended. " +
       "“Later than usual” means the newest price is more than 30 minutes older than this source’s 95th percentile.";
   }
@@ -1590,6 +1598,7 @@
       var zones = zoneRange(a.groups.map(function (g) { return g.zone; }));
       return {
         label: SRC_LABEL[a.source] + " · " + a.data, value: hours, color: catColor(cat(a.source)),
+        source: a.source, product: a.data,
         text: fmtHours(hours) + " · " + zones,
         short: fmtHours(hours) + " · " + a.groups.length + (a.groups.length === 1 ? " zone" : " zones"),
         aria: SRC_LABEL[a.source] + " " + a.data + ": " + fmtHours(hours) + " ahead, " + zones,
@@ -1599,6 +1608,19 @@
           tipRow(cat(a.source), ru().delivery.charAt(0).toUpperCase() + ru().delivery.slice(1) + " per zone", fmtInt(ru().of(sum(a.groups.map(function (g) { return g.last7.n; }))) / a.groups.length))
       };
     }).sort(function (a, b) { return b.value - a.value; });
+    /* An up and a down product of one source that read the same (same lead as shown, same
+       zones) share one bar; its tooltip shows both, and the table below keeps them apart. */
+    var pairs = {};
+    rows = rows.filter(function (r) {
+      var m = /^(.*) (up|down)$/.exec(r.product);
+      if (!m) return true;
+      var k = r.source + "|" + m[1] + "|" + r.text, twin = pairs[k];
+      if (!twin) { pairs[k] = r; r.family = m[1]; return true; }
+      twin.label = SRC_LABEL[r.source] + " · " + twin.family + " up and down";
+      twin.aria = SRC_LABEL[r.source] + " " + twin.family + " up and down: " + twin.text.replace(" · ", " ahead, ");
+      twin.tip += r.tip;
+      return false;
+    });
     hbars($("lead-chart"), rows, {
       tick: function (t) { return t + " h"; },
       step: function (m) { return m > 30 ? 12 : m > 12 ? 6 : 3; },
@@ -1744,7 +1766,14 @@
         { key: "zone", label: "Zone", get: function (r) { return r.zone; }, filterSort: function (a, b) { return zoneIndex(a) - zoneIndex(b); } },
         { key: "interval", label: "Delivery interval", time: true, get: function (r) { return r.interval_start; },
           text: function (r) { return dateTime(r.interval_start); },
-          html: function (r) { return esc(dateTime(r.interval_start)) + ' <span class="muted">· ' + esc(r.interval_minutes) + " min</span>"; } },
+          html: function (r) {
+            var text = esc(dateTime(r.interval_start));
+            /* A 15-minute imbalance price opens in the explorer at that exact interval. */
+            if (r.data === "imbalance" && r.interval_minutes === 15 && ZONES.indexOf(r.zone) >= 0 && validTime(r.interval_start)) {
+              text = '<a href="' + esc(exHash(r.zone, Date.parse(r.interval_start))) + '" title="Compare every source for this interval">' + text + "</a>";
+            }
+            return text + ' <span class="muted">· ' + esc(r.interval_minutes) + " min</span>";
+          } },
         { key: "old", label: "Price before", num: true, get: function (r) { return r.old; }, html: function (r) { return fmtPrice(r.old); } },
         { key: "new", label: "Price after", num: true, get: function (r) { return r.new; },
           html: function (r) { return r.new == null ? '<span class="tag withdrawn">Withdrawn</span>' : "<b>" + fmtPrice(r.new) + "</b>"; } },
@@ -2075,13 +2104,14 @@
     renderZonesTable(v.s);
     renderReserveTable(v.s);
     renderRevisionTable(v.revs);
+    exRefresh();
   }
 
   /* ---------- zone detail panel ---------- */
 
   /* One zone's last 7 days from every source, opened from the price board. The zone files
      put every source on one 15-minute grid starting at `start`. */
-  var zd = { zone: null, n: 96, hidden: {}, data: {}, at: {} };
+  var zd = { zone: null, n: 96, hidden: {}, data: {}, at: {}, pending: {}, pick: null };
   var ZD_DASH = { esett: "", entsoe: "6 3", tso: "1.5 3.5" };
   var ZD_WIDTH = { esett: 1.6, entsoe: 2, tso: 3.2 };
   var ZD_STEP = 15 * 60000;
@@ -2123,15 +2153,28 @@
     ["zd-sub", "zd-note", "zd-asof"].forEach(function (id) { $(id).textContent = ""; });
     $("zd-srcs").innerHTML = ""; $("zd-stats").innerHTML = "";
     $("zd-chart").innerHTML = '<p class="empty-chart">Loading ' + esc(zone) + "…</p>";
-    fetchJson("/data/zone-" + zone + ".json").then(function (d) {
-      if (!zdValid(d, zone)) throw new Error("unexpected zone data");
-      zd.data[zone] = d;
-      zd.at[zone] = Date.now();
+    loadZone(zone).then(function () {
       if (zd.zone === zone) zdRender();
     }).catch(function (err) {
       if (window.console) console.warn("zone data unavailable:", err.message || err);
       if (zd.zone === zone) $("zd-chart").innerHTML = '<p class="empty-chart">The detail data for ' + esc(zone) + " is not available right now.</p>";
     });
+  }
+
+  /* One zone file, validated, shared by the zone panel and the interval explorer and kept for
+     five minutes (the files are published every 15). */
+  function loadZone(zone) {
+    if (zd.data[zone] && Date.now() - zd.at[zone] < 5 * 60000) return Promise.resolve(zd.data[zone]);
+    if (zd.pending[zone]) return zd.pending[zone];
+    var p = fetchJson("/data/zone-" + zone + ".json").then(function (d) {
+      delete zd.pending[zone];
+      if (!zdValid(d, zone)) throw new Error("unexpected zone data");
+      zd.data[zone] = d;
+      zd.at[zone] = Date.now();
+      return d;
+    }, function (err) { delete zd.pending[zone]; throw err; });
+    zd.pending[zone] = p;
+    return p;
   }
 
   function zdStep(by) {
@@ -2280,14 +2323,33 @@
       var b = svg.getBoundingClientRect();
       return Math.min(last, Math.max(s0, Math.floor(((e.clientX - b.left) / b.width * W - L) / cw) + s0));
     };
+    /* The interval last pointed at or tapped is the one the "Compare sources" link opens;
+       before that, the newest one on screen. */
+    var pick = function (j) {
+      zd.pick = Date.parse(iso(j));
+      var a = $("zd-explore");
+      a.href = exHash(zd.zone, zd.pick);
+      a.textContent = "Compare sources at " + dateTime(iso(j)) + " " + tzName(iso(j));
+    };
+    pick(zd.pick != null && zd.pick >= Date.parse(iso(s0)) && zd.pick <= Date.parse(iso(last)) ? Math.round((zd.pick - Date.parse(d.start)) / ZD_STEP) : last);
     var point = function (e) {
       var j = at(e);
       cross.setAttribute("x1", x(j)); cross.setAttribute("x2", x(j)); cross.setAttribute("visibility", "visible");
       showTip(zdTip(d, srcs, j, revs, iso, hm), e.clientX, e.clientY);
+      pick(j);
     };
+    var lastType = "mouse";
     hit.addEventListener("pointermove", point);
+    hit.addEventListener("pointerdown", function (e) { lastType = e.pointerType; });
     /* A tap has no pointer movement: it shows the interval and keeps it until the next tap. */
     hit.addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") point(e); });
+    /* A mouse click opens that interval in the explorer; a tap only picks it, so the tooltip
+       can be read first and the link below followed. */
+    hit.addEventListener("click", function (e) {
+      if (lastType !== "mouse") return;
+      pick(at(e));
+      $("zd-explore").click();
+    });
     hit.addEventListener("pointerleave", function (e) {
       if (e.pointerType !== "mouse") return;
       cross.setAttribute("visibility", "hidden"); hideTip();
@@ -2375,6 +2437,8 @@
     $("zd-next").addEventListener("click", function () { zdStep(1); });
     $("zd-close").addEventListener("click", function () { dlg.close(); });
     $("zd-csv").addEventListener("click", zdCsv);
+    /* The link changes the address, which opens the explorer (hashchange); the panel closes. */
+    $("zd-explore").addEventListener("click", function () { dlg.close(); });
     /* Up and down switch zones while the panel fits the screen; when it has to scroll
        (a short screen), the keys scroll it as usual. */
     dlg.addEventListener("keydown", function (e) {
@@ -2398,6 +2462,629 @@
   function zdFromHash() {
     var m = /^#zone=([A-Z0-9]+)$/.exec(location.hash);
     if (m) zdOpen(m[1]);
+  }
+
+  /* ---------- interval explorer ---------- */
+
+  /* One bidding zone and one 15-minute interval, every source that covers the zone side by
+     side: the latest value in the zone file, the first value NBW observed where the public
+     files record it, and each change NBW observed afterwards. The address carries the zone and
+     the UTC start (#explore?zone=SE3&start=2026-11-30T12:15Z), so a link opens the same view.
+     A requested interval is never rounded or swapped for a nearby one: if the files do not
+     hold it, the page says why.
+
+     The code runs in layers: the address, time display, the model of one slice (exSlice,
+     also the CSV), the map, the context strip, the view, and the controls that change ex. */
+  var ZONE_TZ = { DK: ["Europe/Copenhagen", "Danish"], FI: ["Europe/Helsinki", "Finnish"],
+    NO: ["Europe/Oslo", "Norwegian"], SE: ["Europe/Stockholm", "Swedish"] };
+  var EX_START_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::00)?Z$/;
+  var EX_SPAN = 12;                    /* the context strip shows 12 intervals either side */
+  var EX_BINS = [25, 50, 100, 200];    /* map shading in EUR/MWh: under 25, …, 200 and over */
+  var ex = { zone: null, start: null, error: null, raw: null, seq: 0, bound: false, slice: null, mapWanted: false, names: {} };
+
+  /* --- the address --- */
+
+  function exIso(ms) { return new Date(ms).toISOString().slice(0, 16) + "Z"; }
+  function exFull(ms) { return new Date(ms).toISOString().replace(".000Z", "Z"); }
+  function exHash(zone, ms) { return "#explore?zone=" + zone + "&start=" + exIso(ms); }
+  function exLink() { return location.origin + location.pathname + exHash(ex.zone, ex.start); }
+  function exReplaceHash(zone, ms) { history.replaceState(null, "", location.pathname + location.search + exHash(zone, ms)); }
+
+  /* The explorer part of an address: null when the address is not about the explorer.
+     error is "zone" or "start" when the link names something that is not a zone or not the
+     start of a UTC quarter-hour; nothing is guessed in its place. */
+  function exParse(hash) {
+    var m = /^#explore(?:\?(.*))?$/.exec(hash || "");
+    if (!m) return null;
+    var q = {};
+    try {
+      (m[1] || "").split("&").forEach(function (kv) {
+        var i = kv.indexOf("=");
+        if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1));
+      });
+    } catch (e) {
+      return { zone: null, start: null, error: "start", raw: m[1] };
+    }
+    if (q.zone != null && ZONES.indexOf(q.zone) < 0) return { zone: null, start: null, error: "zone", raw: q.zone };
+    var out = { zone: q.zone == null ? null : q.zone, start: null, error: null, raw: q.start == null ? null : q.start };
+    if (q.start == null) return out;
+    var t = EX_START_RE.exec(q.start);
+    var ms = t ? Date.UTC(+t[1], +t[2] - 1, +t[3], +t[4], +t[5]) : NaN;
+    /* Date.UTC turns 2026-02-30 into 2 March and 24:00 into the next day: the parts must come
+       back unchanged, and the minutes must start a quarter-hour. */
+    var same = t && !isNaN(ms) && exIso(ms) === t[1] + "-" + t[2] + "-" + t[3] + "T" + t[4] + ":" + t[5] + "Z";
+    if (same && +t[5] % 15 === 0) out.start = ms;
+    else out.error = "start";
+    return out;
+  }
+
+  /* --- time display --- */
+
+  function exTz(zone) { return ZONE_TZ[zone.slice(0, 2)]; }
+
+  /* Local wall-clock time in the zone's own time zone, with its UTC offset in minutes. */
+  function exWall(ms, zone) {
+    var p = {};
+    new Intl.DateTimeFormat("en-GB", { timeZone: exTz(zone)[0], year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).forEach(function (x) { p[x.type] = x.value; });
+    return {
+      wall: p.year + "-" + p.month + "-" + p.day + " " + p.hour + ":" + p.minute,
+      hm: p.hour + ":" + p.minute,
+      off: Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - ms) / 60000)
+    };
+  }
+  function exOffset(off) {
+    var a = Math.abs(off);
+    return "UTC" + (off < 0 ? "−" : "+") + String(Math.floor(a / 60)).padStart(2, "0") + ":" + String(a % 60).padStart(2, "0");
+  }
+  /* CET/CEST, or EET/EEST for Finland, from the offset itself rather than the browser's names. */
+  function exAbbr(off, zone) {
+    var fi = zone.slice(0, 2) === "FI", base = fi ? 120 : 60, name = fi ? "EET" : "CET";
+    return off === base ? name : off === base + 60 ? name.replace("ET", "EST") : exOffset(off);
+  }
+  /* "13:15–13:30 CET (UTC+01:00)"; both ends with their own offset when the clocks change
+     inside the interval; and whether this wall-clock time happens twice that night. */
+  function exLocal(ms, zone) {
+    var a = exWall(ms, zone), b = exWall(ms + ZD_STEP, zone);
+    var at = function (w) { return w.hm + " " + exAbbr(w.off, zone) + " (" + exOffset(w.off) + ")"; };
+    return {
+      text: a.off === b.off ? a.hm + "–" + b.hm + " " + exAbbr(a.off, zone) + " (" + exOffset(a.off) + ")" : at(a) + " – " + at(b),
+      day: new Intl.DateTimeFormat("en-GB", { timeZone: exTz(zone)[0], day: "numeric", month: "short", year: "numeric" }).format(new Date(ms)),
+      twice: exWall(ms - 3600000, zone).wall === a.wall || exWall(ms + 3600000, zone).wall === a.wall,
+      name: exTz(zone)[1] + " time"
+    };
+  }
+  function exUtc(ms) {
+    var f = function (t, o) { o.timeZone = "UTC"; return new Intl.DateTimeFormat("en-GB", o).format(new Date(t)); };
+    var hm = function (t) { return f(t, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); };
+    return f(ms, { day: "numeric", month: "short", year: "numeric" }) + ", " + hm(ms) + "–" + hm(ms + ZD_STEP) + " UTC";
+  }
+
+  /* --- the model: one zone and interval --- */
+
+  /* The grid index of a UTC start in a zone file, or null when the file does not hold it. */
+  function exIndex(d, ms) {
+    var i = (ms - Date.parse(d.start)) / ZD_STEP;
+    return i === Math.floor(i) && i >= 0 && i < d.direction.length ? i : null;
+  }
+  function exSources(d) {
+    return Object.keys(d.series).sort(function (a, b) { return CAT_ORDER.indexOf(cat(a)) - CAT_ORDER.indexOf(cat(b)) || a.localeCompare(b); });
+  }
+  function srcName(s) { return SRC_LABEL[s] || s; }
+
+  /* Why a source shows what it shows at grid index i, from what the data can tell. */
+  function exStatus(d, srcs, s, i, events) {
+    var v = d.series[s][i], last = -1;
+    for (var j = d.direction.length - 1; j >= 0; j--) if (d.series[s][j] != null) { last = j; break; }
+    if (v == null) {
+      var w = events.length && events[events.length - 1].kind === "withdrawn" ? events[events.length - 1] : null;
+      if (w) {
+        return { tag: "withdrawn", label: w.withdrawal === "removed" ? "Withdrawn: row removed"
+          : w.withdrawal === "blanked" ? "Withdrawn: price blanked" : "Withdrawn" };
+      }
+      if (i > last) {
+        var newest = last >= 0 ? exFull(Date.parse(d.start) + last * ZD_STEP) : null;
+        return { tag: "", label: "Not observed yet",
+          detail: newest ? "The newest " + srcName(s) + " value in the file is for " + dateTime(newest) + " " + tzName(newest) + "." : "No " + srcName(s) + " value in the file.",
+          csv: newest ? "Newest value in the file is for the interval starting " + newest : "No value in the file" };
+      }
+      return { tag: "unresolved", label: "No value, cause not recorded",
+        detail: "The public files cannot tell whether " + srcName(s) + " did not publish this interval, published it without a price, or the collector missed it." };
+    }
+    if (v !== 0) return { tag: "", label: "Price" };
+    var others = srcs.filter(function (o) { return o !== s && d.series[o][i] != null; });
+    var same = others.filter(function (o) { return d.series[o][i] === 0; });
+    var diff = others.filter(function (o) { return d.series[o][i] !== 0; });
+    var detail;
+    if (s === "esett" && Array.isArray(d.unconfirmed_zeros) && zdUnconfirmed(d, srcs, i)) {
+      detail = "No other source shows 0.00 here. For Finland, eSett’s first figure can be a stand-in that is replaced later.";
+    } else if (same.length && !diff.length) {
+      detail = "The same 0.00 as " + joinList(same.map(srcName)) + ".";
+    } else if (diff.length) {
+      detail = joinList(diff.map(function (o) { return srcName(o) + " shows " + fmtPrice(d.series[o][i]); })) +
+        ". The data cannot tell a real 0.00 price from a placeholder.";
+    } else {
+      detail = "No other source has a value to compare. The data cannot tell a real 0.00 price from a placeholder.";
+    }
+    return { tag: "unresolved", label: "0.00 as published", detail: detail };
+  }
+
+  /* Everything shown for one zone and interval, from the zone file, the revision log and the
+     newest-price list; also the source of the CSV. where says why nothing is shown. */
+  function exSlice(d, zone, ms) {
+    var since = state.summary && validTime(state.summary.collecting_since) ? Date.parse(state.summary.collecting_since) : null;
+    var i = (ms - Date.parse(d.start)) / ZD_STEP, n = d.direction.length;
+    var sl = { zone: zone, ms: ms, i: i, d: d, where: "in", sources: [] };
+    if (since != null && ms + ZD_STEP <= since) sl.where = "before-collection";
+    else if (i !== Math.floor(i)) sl.where = "off-grid";
+    else if (i < 0) sl.where = "aged-out";
+    else if (i >= n) sl.where = ms + ZD_STEP > Date.now() ? "not-ended" : "not-yet";
+    if (sl.where !== "in") return sl;
+
+    var kept = state.kept;
+    sl.logCut = !!(kept && typeof kept.imbalance === "number" && typeof kept.imbalance_total === "number" && kept.imbalance < kept.imbalance_total);
+    var log = (state.revisions || []).filter(function (r) {
+      return r && r.data === "imbalance" && r.zone === zone && validTime(r.interval_start) && validTime(r.revised_at) &&
+        Date.parse(r.interval_start) === ms && (r.interval_minutes == null || r.interval_minutes === 15);
+    });
+    var now = (state.summary && state.summary.now) || [];
+    var srcs = exSources(d);
+    srcs.forEach(function (s) {
+      var v = d.series[s][i];
+      var events = log.filter(function (r) { return r.source === s; })
+        .sort(function (a, b) { return Date.parse(a.revised_at) - Date.parse(b.revised_at); });
+      var zrev = d.revisions.filter(function (r) { return r[0] === i && r[1] === s; })[0];
+      /* First observed, from the best record the files have: the zone file's first price, the
+         log's first entry (only when the log is whole, or an earlier change may be missing),
+         or the newest-price list, which times each source's newest interval. */
+      var first = null;
+      if (zrev) {
+        first = { value: zrev[2], at: zrev[3] };
+      } else if (!sl.logCut && events.length && typeof events[0].old === "number" && validTime(events[0].first_published_at)) {
+        first = { value: events[0].old, at: events[0].first_published_at };
+      } else {
+        var nw = now.filter(function (e) {
+          return e && e.source === s && e.zone === zone && validTime(e.interval_start) && Date.parse(e.interval_start) === ms &&
+            e.price === v && validTime(e.published_at);
+        })[0];
+        if (nw) first = { value: v, at: nw.published_at };
+      }
+      sl.sources.push({ source: s, value: v, status: exStatus(d, srcs, s, i, events), first: first, events: events,
+        changedUnlogged: !!zrev && !events.length });
+    });
+    return sl;
+  }
+
+  /* The rows of the CSV: exactly what the comparison shows, one fact per row, times in UTC. */
+  function exRows(sl) {
+    var start = exFull(sl.ms), end = exFull(sl.ms + ZD_STEP);
+    var rows = [["Zone", "Interval start (UTC)", "Interval end (UTC)", "Source", "Row", "Value", "Unit", "Status", "Time (UTC)", "Time meaning", "Note"]];
+    var NO_PUB = "Source publication time is not in the public files";
+    sl.sources.forEach(function (x) {
+      var row = function (kind, value, status, at, meaning, note) {
+        rows.push([sl.zone, start, end, srcName(x.source), kind, value, value == null ? "" : "EUR/MWh", status, at || "", meaning || "", note || ""]);
+      };
+      row("Latest value", x.value, x.status.label, sl.d.generated_at, "Data file generated", x.status.csv || x.status.detail);
+      if (x.first) row("First observed value", x.first.value, "", x.first.at, "First observed by NBW", NO_PUB);
+      else row("First observed value", null, "Not in the public files", "", "", NO_PUB);
+      x.events.forEach(function (r) {
+        var how = r.kind === "withdrawn" && r.withdrawal ? "Withdrawn: " + (r.withdrawal === "removed" ? "row removed" : "price blanked") : KIND_LABEL[r.kind] || "Changed";
+        row(KIND_LABEL[r.kind] || "Changed", r.new == null ? null : r.new, how, r.revised_at, "Change observed by NBW",
+          typeof r.old === "number" ? "From " + fmtPrice(r.old) : "");
+      });
+      if (x.changedUnlogged) row("Changed", x.value, "Changed", "", "", "Changed after first observation; the time of the change is not in the public files");
+    });
+    return rows;
+  }
+
+  /* --- the map: every zone shaded by its eSett price at the chosen interval --- */
+
+  function exBin(v) {
+    if (v == null) return "none";
+    for (var k = 0; k < EX_BINS.length; k++) if (v < EX_BINS[k]) return "b" + k;
+    return "b" + EX_BINS.length;
+  }
+  /* The eSett price of a zone at the chosen interval: a number, null (no value), or
+     undefined while the zone's file is still loading. */
+  function exZoneValue(z) {
+    if (ex.start == null || ex.error) return undefined;
+    var d = zd.data[z];
+    if (!d) return zd.failed && zd.failed[z] ? null : undefined;
+    var i = exIndex(d, ex.start);
+    return i == null || !d.series.esett ? null : d.series.esett[i];
+  }
+  /* The shading needs every zone's file, so they load only once the explorer is in view. */
+  function exMapLoad() {
+    if (ex.mapWanted) return;
+    ex.mapWanted = true;
+    zd.failed = {};
+    ZONES.forEach(function (z) {
+      loadZone(z).then(exMapPaint, function () { zd.failed[z] = true; exMapPaint(); });
+    });
+  }
+  function exMapPaint() {
+    var on = ex.start != null && !ex.error;
+    document.querySelectorAll("#ex-map [data-zone]").forEach(function (el) {
+      var z = el.getAttribute("data-zone"), v = exZoneValue(z);
+      el.classList.toggle("on", z === ex.zone);
+      /* Drawn last, so no neighbour paints over its outline. */
+      if (z === ex.zone && el.nextElementSibling) el.parentNode.appendChild(el);
+      if (el.classList.contains("ex-zone")) el.setAttribute("data-bin", !ex.mapWanted || v === undefined ? "wait" : exBin(v));
+      else el.querySelector(".ex-val").textContent = !ex.mapWanted || v === undefined ? "" : fmtPrice(v);
+    });
+    $("ex-legend-when").textContent = on ? "at " + exUtc(ex.start) : "";
+  }
+  function exMapTip(z) {
+    var name = ex.names[z];
+    var head = '<div class="t-title">' + esc(z + (name ? " · " + name : "")) + "</div>";
+    if (ex.start == null || ex.error) return head + '<div class="t-sub">No interval chosen</div>';
+    var d = zd.data[z], i = d ? exIndex(d, ex.start) : null;
+    if (!d) return head + '<div class="t-sub">' + (zd.failed && zd.failed[z] ? "Data not available right now" : "Loading…") + "</div>";
+    if (i == null) return head + '<div class="t-sub">This interval is not in the published 7 days.</div>';
+    return head + exSources(d).map(function (s) { return tipRow(cat(s), srcName(s), fmtPrice(d.series[s][i])); }).join("") +
+      '<div class="t-sub">EUR/MWh · ' + (z === ex.zone ? "shown below" : "click to compare its sources") + "</div>";
+  }
+
+  /* --- the context strip: the hours around the chosen interval, each source a line --- */
+
+  function exStrip(sl) {
+    var el = $("ex-strip"), d = sl.d, i = sl.i, srcs = sl.sources.map(function (x) { return x.source; });
+    var a = Math.max(0, i - EX_SPAN), b = Math.min(d.direction.length - 1, i + EX_SPAN);
+    var t0 = Date.parse(d.start);
+    var iso = function (j) { return new Date(t0 + j * ZD_STEP).toISOString(); };
+    var hm = function (j) { return fmtTime(iso(j), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); };
+    var revs = d.revisions.filter(function (r) { return r[0] >= a && r[0] <= b; });
+    var vals = [];
+    srcs.forEach(function (s) { for (var j = a; j <= b; j++) if (d.series[s][j] != null) vals.push(d.series[s][j]); });
+    revs.forEach(function (r) { vals.push(r[2]); });
+    if (!vals.length) { el.innerHTML = ""; return; }
+
+    var W = Math.max(280, el.clientWidth), L = 40, R = 8, T = 8, PH = 92, H = T + PH + 22;
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (hi - lo < 1) { lo -= 1; hi += 1; }
+    var step = niceStep(hi - lo, 3);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    var cw = (W - L - R) / (b - a + 1);
+    var x = function (j) { return L + (j - a + 0.5) * cw; };
+    var y = function (v) { return T + (hi - v) / (hi - lo) * PH; };
+    var svg = '<rect class="ex-strip-on" x="' + (x(i) - cw / 2).toFixed(1) + '" y="' + T + '" width="' + cw.toFixed(1) + '" height="' + PH + '"/>';
+    for (var v = lo; v <= hi + step / 2; v += step) {
+      svg += '<line class="ex-grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>' +
+        '<text class="ex-tick" x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + esc(step >= 1 ? fmtInt(v) : v.toFixed(1)) + "</text>";
+    }
+    for (var j = a; j <= b; j++) {
+      if (Math.round((t0 + j * ZD_STEP) / ZD_STEP) % 4 === 0) {
+        svg += '<text class="ex-tick" x="' + x(j).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(hm(j)) + "</text>";
+      }
+    }
+    /* Same pens as the zone panel: a thick dotted TSO line under the dashed ENTSO-E line under
+       the thin eSett line, so sources that agree still read as one line. */
+    srcs.slice().reverse().forEach(function (s) {
+      var c = cat(s), p = "", pen = false;
+      for (var k = a; k <= b; k++) {
+        var val = d.series[s][k];
+        if (val == null) { pen = false; continue; }
+        p += (pen ? "L" : "M") + x(k).toFixed(1) + " " + y(val).toFixed(1);
+        pen = true;
+      }
+      if (p) svg += '<path d="' + p + '" fill="none" stroke="' + catColor(c) + '" stroke-width="' + ZD_WIDTH[c] +
+        '" stroke-dasharray="' + ZD_DASH[c] + '" stroke-linejoin="round" stroke-linecap="round"/>';
+    });
+    revs.forEach(function (r) {
+      svg += '<circle cx="' + x(r[0]).toFixed(1) + '" cy="' + y(r[2]).toFixed(1) + '" r="3.5" fill="var(--surface)" stroke="var(--down)" stroke-width="2"/>';
+    });
+    el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" height="' + H + '" role="img" aria-label="Imbalance price in ' + esc(sl.zone) +
+      ' by source, three hours either side of the chosen interval">' + svg +
+      '<line class="zd-x" x1="0" x2="0" y1="' + T + '" y2="' + (T + PH) + '" visibility="hidden"/>' +
+      '<rect class="ex-strip-hit" x="' + L + '" y="0" width="' + (W - L - R) + '" height="' + (T + PH) + '" fill="transparent"/></svg>';
+
+    var hit = el.querySelector(".ex-strip-hit"), cross = el.querySelector(".zd-x"), box = el.querySelector("svg");
+    /* Pointer to column through the drawing's own transform, so a resized or letterboxed
+       strip still hits the column under the pointer. */
+    var under = function (e) {
+      var pt = box.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      var u = pt.matrixTransform(box.getScreenCTM().inverse());
+      return Math.min(b, Math.max(a, Math.floor((u.x - L) / cw) + a));
+    };
+    hit.addEventListener("pointermove", function (e) {
+      var j = under(e);
+      cross.setAttribute("x1", x(j)); cross.setAttribute("x2", x(j)); cross.setAttribute("visibility", "visible");
+      showTip(zdTip(d, srcs, j, revs, iso, hm) + '<div class="t-sub">' + (j === i ? "The interval shown" : "Click to show this interval") + "</div>", e.clientX, e.clientY);
+    });
+    hit.addEventListener("pointerleave", function () { cross.setAttribute("visibility", "hidden"); hideTip(); });
+    hit.addEventListener("click", function (e) {
+      var j = under(e);
+      hideTip();
+      if (j !== i) exSet(sl.zone, t0 + j * ZD_STEP);
+    });
+  }
+
+  /* --- the view --- */
+
+  function exSay(html) { $("ex-msg").innerHTML = html || ""; }
+
+  /* Controls and map follow ex, never the other way round. */
+  function exSyncControls() {
+    var ok = ex.start != null && !ex.error;
+    if (ex.zone) $("ex-zone").value = ex.zone;
+    $("ex-date").value = ok ? exIso(ex.start).slice(0, 10) : "";
+    $("ex-time").value = ok ? exIso(ex.start).slice(11, 16) : "";
+    $("ex-prev").disabled = $("ex-next").disabled = !ok;
+    exMapPaint();
+  }
+
+  function exHead() {
+    var ok = ex.zone && ex.start != null && !ex.error;
+    $("ex-when").textContent = ok ? ex.zone + " · " + exUtc(ex.start) : ex.zone ? ex.zone + " · " + country(ex.zone) : "No interval";
+    if (!ok) { $("ex-local").textContent = ""; return; }
+    var l = exLocal(ex.start, ex.zone);
+    $("ex-local").textContent = l.name + ": " + l.day + ", " + l.text +
+      (l.twice ? ". This local time happens twice that night because the clocks go back; the UTC time says which one." : "");
+  }
+
+  /* Empties everything that belongs to one slice. */
+  function exClear() {
+    ex.slice = null;
+    $("ex-csv").disabled = true;
+    ["ex-cmp", "ex-notes", "ex-strip", "ex-link"].forEach(function (id) { $(id).innerHTML = ""; });
+    $("ex-strip-box").classList.add("off");
+  }
+
+  /* Draws the view for the current state, loading the zone file when needed. */
+  function exShow(opts) {
+    var token = ++ex.seq;
+    exSyncControls();
+    exHead();
+    exClear();
+    $("ex-copy").disabled = !!ex.error || ex.start == null;
+    $("ex-copy-msg").textContent = "";
+    if (ex.error) {
+      exSay(ex.error === "zone"
+        ? "<b>“" + esc(ex.raw) + "” is not a Nordic bidding zone.</b> Pick one of the 12 zones on the map or in the list."
+        : "<b>“" + esc(ex.raw) + "” is not the start of a UTC quarter-hour.</b> A start looks like 2026-11-30T12:15Z, with minutes 00, 15, 30 or 45. Nothing is shown in its place.");
+      setTimeout(function () { exArrive(opts); }, 0);
+      return;
+    }
+    exSay("Loading " + esc(ex.zone) + "…");
+    loadZone(ex.zone).then(function (d) {
+      if (token !== ex.seq) return;
+      if (ex.start == null) {
+        ex.start = exDefault(d);
+        if (ex.start == null) { exSay("No price for " + esc(ex.zone) + " in the last 7 days."); return; }
+        /* An explorer address without a usable start now names the interval shown. */
+        if (exParse(location.hash)) exReplaceHash(ex.zone, ex.start);
+        $("ex-copy").disabled = false;
+        exSyncControls();
+        exHead();
+      }
+      exBody(d);
+      exMapPaint();
+      exArrive(opts);
+    }, function (err) {
+      if (token !== ex.seq) return;
+      if (window.console) console.warn("zone data unavailable:", err.message || err);
+      exSay("The data for " + esc(ex.zone) + " could not be loaded right now. This link stays valid; try again in a few minutes.");
+      exArrive(opts);
+    });
+  }
+
+  /* Arriving from a link: bring the view on screen once it is drawn, and move the focus to its
+     heading so a screen reader starts there. Instant: smooth scrolling is cut short by the
+     charts still drawing above. */
+  function exArrive(opts) {
+    if (!opts || !opts.arrive) return;
+    $("explore").scrollIntoView({ block: "start", behavior: "instant" });
+    $("ex-when").focus({ preventScroll: true });
+  }
+
+  /* With nothing asked for: the newest interval every source has, else the newest any has. */
+  function exDefault(d) {
+    var srcs = Object.keys(d.series), any = null;
+    for (var i = d.direction.length - 1; i >= 0; i--) {
+      var have = srcs.filter(function (s) { return d.series[s][i] != null; }).length;
+      if (have === srcs.length) return Date.parse(d.start) + i * ZD_STEP;
+      if (have && any == null) any = Date.parse(d.start) + i * ZD_STEP;
+    }
+    return any;
+  }
+
+  var EX_WHERE = {
+    "before-collection": function () {
+      var since = state.summary && validTime(state.summary.collecting_since) ? longDate(state.summary.collecting_since) : "a later date";
+      return "Collection started on " + esc(since) + ", after this interval ended. NBW has no observations for it.";
+    },
+    "aged-out": function (d) {
+      return "<b>This interval is older than the 7 days the public files keep.</b> They start at " + esc(dateTime(d.start) + " " + tzName(d.start)) +
+        ". The link still names this zone and interval, but its values are no longer published here, and nothing else is shown in their place.";
+    },
+    "not-yet": function (d) {
+      return "<b>This interval is newer than the published data</b> (as of " + esc(dateTime(d.generated_at) + " " + tzName(d.generated_at)) + "). The files are refreshed every 15 minutes.";
+    },
+    "not-ended": function () { return "<b>This interval has not ended yet,</b> so no imbalance price exists for it."; },
+    "off-grid": function () { return "The zone file is not on a 15-minute grid that this interval fits, so nothing is shown."; }
+  };
+
+  function exAgreement(sl) {
+    var vals = sl.sources.filter(function (x) { return x.value != null; });
+    if (!vals.length) return "No source has a value for this interval in the public files.";
+    if (vals.length === 1) return "Only " + esc(srcName(vals[0].source)) + " has a value: <b>" + fmtPrice(vals[0].value) + "</b> EUR/MWh.";
+    var v = vals.map(function (x) { return x.value; }), lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+    if (hi - lo <= 0.005) {
+      return "All " + (vals.length === sl.sources.length ? vals.length : vals.length + " of " + sl.sources.length) +
+        " sources show <b>" + fmtPrice(lo) + "</b> EUR/MWh.";
+    }
+    return "<b>The sources differ:</b> " + vals.map(function (x) { return esc(srcName(x.source)) + " " + fmtPrice(x.value); }).join(", ") + " EUR/MWh.";
+  }
+
+  function exCard(x, sl) {
+    var when = function (iso) { return esc(dateTime(iso)) + " " + esc(tzName(iso)); };
+    var row = function (label, body) { return "<div><dt>" + label + "</dt><dd>" + body + "</dd></div>"; };
+    var none = function (text) { return '<span class="muted">' + text + "</span>"; };
+    var later = x.events.map(function (r) {
+      var what = r.kind === "withdrawn"
+        ? fmtPrice(r.old) + " → withdrawn" + (r.withdrawal ? " (" + (r.withdrawal === "removed" ? "row removed" : "price blanked") + ")" : "")
+        : fmtPrice(r.old) + " → <b>" + fmtPrice(r.new) + "</b>";
+      return '<li><time>' + when(r.revised_at) + "</time>" + what + ' <span class="tag ' + esc(r.kind || "") + '">' + esc(KIND_LABEL[r.kind] || "Changed") + "</span></li>";
+    });
+    if (x.changedUnlogged) {
+      later.push("<li>Changed" + (x.value != null ? " to <b>" + fmtPrice(x.value) + "</b>" : "") +
+        '; when is not in the public log <span class="tag changed">Changed</span></li>');
+    }
+    return '<article class="ex-src" aria-label="' + esc(srcName(x.source)) + '">' +
+      '<header><h4>' + srcCell(x.source) + '</h4><span class="tag ' + x.status.tag + '">' + esc(x.status.label) + "</span></header>" +
+      '<p class="ex-cap">Latest value</p>' +
+      '<p class="ex-big">' + (x.value == null ? "—" : fmtPrice(x.value) + " <small>EUR/MWh</small>") + "</p>" +
+      (x.status.detail ? '<p class="ex-detail">' + esc(x.status.detail) + "</p>" : "") +
+      "<dl>" +
+      row("First observed by NBW", x.first ? "<b>" + fmtPrice(x.first.value) + "</b> at " + when(x.first.at) : none("Not in the public files")) +
+      row("Observed afterwards", later.length ? '<ol class="ex-events">' + later.join("") + "</ol>"
+        : none("No change logged" + (sl.logCut ? " (the public log was cut, so one may be missing)" : ""))) +
+      row("Source’s own publication time", none("Not in the public files")) +
+      "</dl></article>";
+  }
+
+  function exBody(d) {
+    var sl = exSlice(d, ex.zone, ex.start);
+    exClear();
+    if (sl.where !== "in") { exSay(EX_WHERE[sl.where](d)); return; }
+    ex.slice = sl;
+    $("ex-csv").disabled = false;
+    exSay(exAgreement(sl) + ' <span class="muted">Latest values as of ' + esc(dateTime(d.generated_at) + " " + tzName(d.generated_at)) + ".</span>");
+    $("ex-cmp").innerHTML = sl.sources.map(function (x) { return exCard(x, sl); }).join("");
+    $("ex-strip-legend").innerHTML = sl.sources.map(function (x) {
+      var c = cat(x.source);
+      return '<span><svg width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="5" y2="5" stroke="' + catColor(c) +
+        '" stroke-width="2.4" stroke-dasharray="' + ZD_DASH[c] + '"/></svg>' + esc(srcName(x.source)) + "</span>";
+    }).join("");
+    $("ex-strip-box").classList.remove("off");
+    exStrip(sl);
+    $("ex-notes").innerHTML =
+      "<li><b>First observed by NBW</b> is the first 15-minute check that returned the price, accurate to one check; it is not the time the source says it published it, which the public files do not carry.</li>" +
+      "<li>The public files give the first observed value and time only for prices that changed later, and for each source&rsquo;s newest interval.</li>" +
+      (sl.logCut ? "<li>The public revision log was cut and does not hold every imbalance price change in the window.</li>" : "");
+  }
+
+  /* --- the controls --- */
+
+  function exSet(zone, start, opts) {
+    ex.zone = zone;
+    ex.start = start;
+    ex.error = null;
+    ex.raw = null;
+    if (start != null) exReplaceHash(zone, start);
+    exShow(opts);
+  }
+
+  /* An explorer address: sets the view from it. A plain #explore only scrolls. */
+  function exFromHash(arrive) {
+    var p = exParse(location.hash);
+    if (!p || (p.zone == null && p.start == null && !p.error)) return false;
+    ex.error = p.error;
+    ex.raw = p.raw;
+    ex.zone = p.zone || ex.zone || zdZones()[0] || ZONES[0];
+    ex.start = p.start;
+    exShow({ arrive: arrive });
+    return true;
+  }
+
+  /* The page refreshed or changed time zone: redraw with the data already loaded. */
+  /* New data or another time zone: fetch the zone files again once they are older than five
+     minutes (loadZone decides), then redraw the map and the view. */
+  function exRefresh() {
+    if (!ex.bound) return;
+    if (ex.mapWanted) ZONES.forEach(function (z) { loadZone(z).then(exMapPaint, function () {}); });
+    if (!ex.zone || ex.error || ex.start == null) return;
+    var token = ex.seq;
+    loadZone(ex.zone).then(function (d) {
+      if (token === ex.seq) { exHead(); exBody(d); }
+    }, function () {});
+  }
+
+  function exCopy() {
+    var link = exLink(), msg = $("ex-copy-msg");
+    $("ex-link").innerHTML = 'Link to this view: <a href="' + esc(link) + '">' + esc(link) + "</a>";
+    var done = function (ok) { msg.textContent = ok ? "Link copied." : "Copy the link below."; };
+    try {
+      navigator.clipboard.writeText(link).then(function () { done(true); }, function () { done(false); });
+    } catch (e) {
+      done(false);
+    }
+  }
+
+  function exCsv() {
+    if (ex.slice) downloadCsv("nbw-" + ex.zone + "-" + exIso(ex.start).replace(/:/g, "") + ".csv", exRows(ex.slice));
+  }
+
+  function bindExplorer() {
+    ex.bound = true;
+    var two = function (n) { return String(n).padStart(2, "0"); };
+    var opts = "";
+    for (var m = 0; m < 1440; m += 15) {
+      var e = m + 15;
+      opts += '<option value="' + two(m / 60 | 0) + ":" + two(m % 60) + '">' + two(m / 60 | 0) + ":" + two(m % 60) + "–" + two(e / 60 | 0) + ":" + two(e % 60) + "</option>";
+    }
+    $("ex-time").innerHTML = opts;
+
+    /* With the script running the custom tooltip names each zone; the static titles go, so
+       two tooltips never show at once. */
+    var map = $("ex-map");
+    map.classList.add("live");
+    map.querySelectorAll(".ex-zone").forEach(function (p) {
+      var t = p.querySelector("title");
+      if (t) { ex.names[p.getAttribute("data-zone")] = t.textContent.replace(/^\S+ · /, ""); t.remove(); }
+    });
+    var pickZone = function (z) { if (ZONES.indexOf(z) >= 0 && (z !== ex.zone || ex.error)) exSet(z, ex.error ? null : ex.start); };
+    map.addEventListener("click", function (e) {
+      var g = e.target.closest && e.target.closest("[data-zone]");
+      if (g) { hideTip(); pickZone(g.getAttribute("data-zone")); }
+    });
+    map.addEventListener("pointermove", function (e) {
+      var g = e.target.closest && e.target.closest("[data-zone]");
+      if (e.pointerType === "touch") return;
+      if (g) showTip(exMapTip(g.getAttribute("data-zone")), e.clientX, e.clientY); else hideTip();
+    });
+    map.addEventListener("pointerleave", hideTip);
+    $("ex-zone").addEventListener("change", function () { pickZone($("ex-zone").value); });
+
+    var fromInputs = function () {
+      var p = exParse("#explore?start=" + $("ex-date").value + "T" + $("ex-time").value + "Z");
+      if (p && p.start != null) exSet(ex.zone, p.start); else exSyncControls();
+    };
+    $("ex-date").addEventListener("change", fromInputs);
+    $("ex-time").addEventListener("change", fromInputs);
+    $("ex-prev").addEventListener("click", function () { if (ex.start != null) exSet(ex.zone, ex.start - ZD_STEP); });
+    $("ex-next").addEventListener("click", function () { if (ex.start != null) exSet(ex.zone, ex.start + ZD_STEP); });
+    $("ex-latest").addEventListener("click", function () {
+      var z = ex.zone;
+      loadZone(z).then(function (d) {
+        var t = exDefault(d);
+        if (z === ex.zone && t != null) exSet(z, t);
+      }, function () { if (z === ex.zone) exShow(); });
+    });
+    $("ex-copy").addEventListener("click", exCopy);
+    $("ex-csv").addEventListener("click", exCsv);
+
+    window.addEventListener("hashchange", function () { exFromHash(true); });
+    /* A link to the view already shown changes nothing in the address, so no hashchange
+       follows: bring the view on screen directly. */
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="#explore?"]');
+      if (a && a.getAttribute("href") === location.hash) setTimeout(function () { exArrive({ arrive: true }); }, 0);
+    });
+    /* The map loads every zone's file, so only once the explorer is near the screen. */
+    if ("IntersectionObserver" in window) {
+      var seen = new IntersectionObserver(function (entries) {
+        if (entries.some(function (en) { return en.isIntersecting; })) { seen.disconnect(); exMapLoad(); }
+      }, { rootMargin: "400px 0px" });
+      seen.observe($("explore"));
+    } else {
+      exMapLoad();
+    }
+    if (!exFromHash(true)) {
+      ex.zone = zdZones()[0] || ZONES[0];
+      exShow();
+    }
   }
 
   /* ---------- boot ---------- */
@@ -2446,6 +3133,18 @@
   }
 
   /* Both files are requested at once; a revision log that fails to load is an empty one. */
+  /* A printed page carries the folded text too: open the folds for printing, then close the
+     ones that were closed. Folds are in the HTML, so this does not wait for the data. */
+  var printOpened = [];
+  window.addEventListener("beforeprint", function () {
+    printOpened = [].slice.call(document.querySelectorAll("details.fold:not([open])"));
+    printOpened.forEach(function (d) { d.open = true; });
+  });
+  window.addEventListener("afterprint", function () {
+    printOpened.forEach(function (d) { d.open = false; });
+    printOpened = [];
+  });
+
   var revisionsRequest = loadRevisions().then(function (rev) { return rev || { list: [], kept: null }; });
   fetchJson("/data/summary.json").then(function (summary) {
     /* Every figure is placed in time from generated_at, so a file without a valid one is
@@ -2461,12 +3160,13 @@
       renderCitation(summary);
       bindZonePanel();
       zdFromHash();
+      bindExplorer();
       var w = window.innerWidth, t;
       window.addEventListener("resize", function () {
         if (window.innerWidth === w) return;
         w = window.innerWidth;
         clearTimeout(t);
-        t = setTimeout(function () { renderCharts(); zdRender(); }, 150);
+        t = setTimeout(function () { renderCharts(); zdRender(); if (ex.slice) exStrip(ex.slice); }, 150);
       });
       setInterval(function () {
         renderStatus(state.summary);
