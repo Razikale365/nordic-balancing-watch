@@ -1463,8 +1463,19 @@ test("on a 320px phone the price board fits even when every price is later than 
     assert.equal((await page.locator("#board .badge.late").first().innerText()).trim(), "⚠ Later");
     assert.equal(await page.locator("#board .badge.late").first().getAttribute("title"), "Older than this source usually is");
     assert.ok(await page.locator("#board .badge.newest").count() > 0);
-    assert.ok(await page.locator(".board-scroll").evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    // Whatever the font, nothing runs out of its cell into the next one, and the page itself never
+    // scrolls sideways. If a narrow screen with a wide font cannot fit four-digit prices, the board
+    // scrolls inside its own box and keeps the zone column in view.
+    const spill = await page.locator("#board td").evaluateAll((tds) => tds.flatMap((td) => {
+      const box = td.getBoundingClientRect();
+      return [...td.querySelectorAll(".px, .chg, .badge, .px-sub")].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width && (r.left < box.left - 0.5 || r.right > box.right + 0.5);
+      }).map((el) => el.textContent);
+    }));
+    assert.deepEqual(spill, []);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert.equal(await page.locator("#board td.zone-col").first().evaluate((td) => getComputedStyle(td).position), "sticky");
     const tallest = Math.max(...await page.locator("#board tr.zd-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height)));
     // Four-digit prices and changes plus both badges are the worst case; a row stays a few lines.
     assert.ok(tallest <= 200, `a board row is ${tallest}px tall`);

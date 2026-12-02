@@ -424,7 +424,12 @@ table.board td.zone-col .zd-more { display: block; margin-top: 2px; color: var(-
 /* On a phone the board stays a table, one column per source so the sources line up: the zone's
    country, the four-hour line, the percentage and the TSO's name give way to fit the width. */
 @media (max-width: 600px) {
-  table.board { table-layout: fixed; width: 100%; }
+  /* Columns size to their content: an unusually long price widens its column instead of running
+     into the next one, and the board then scrolls inside its own box with the zone column kept in view. */
+  table.board { table-layout: auto; width: 100%; }
+  table.board td.zone-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  table.board th.zone-col { left: 0; z-index: 2; }
+  .px-cell .px { white-space: nowrap; }
   table.board th.zone-col, table.board td.zone-col { width: 44px; }
   table.board th { white-space: normal; }
   table.board td { min-width: 0; padding: 7px 4px; }
