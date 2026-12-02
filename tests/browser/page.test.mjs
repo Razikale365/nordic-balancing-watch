@@ -35,9 +35,16 @@ async function assertExplanationsVisible(page) {
     assert.ok(await page.locator(`#${id} .section-head h2`).isVisible(), `#${id} heading hidden`);
   }
   assert.ok(await page.locator(".method").isVisible());
+  // The glossary is folded to keep the page short: its toggle is visible, and opening it (a
+  // plain <details>, so no script is needed) shows every definition.
   const entries = page.locator("#glossary > div");
   assert.ok((await entries.count()) >= 15);
+  const fold = page.locator("#glossary-fold > summary");
+  assert.ok(await fold.isVisible());
+  await fold.click();
   assert.ok(await page.locator("#g-imbalance dd").isVisible());
+  assert.ok(await page.locator("#g-auction dd").isVisible());
+  await fold.click();
   assert.ok(await page.locator("#cite-text").isVisible());
   assert.match(await page.locator("#cite-text").innerText(), /Nordic Balancing Watch/);
 }
@@ -119,6 +126,10 @@ test("with data, the figures, charts and tables appear and the notice does not",
     const notCounted = await page.locator(".method .card").filter({ hasText: "What is not counted" }).innerText();
     assert.equal(notCounted.match(/Collection started on/g).length, 1, notCounted);
     assert.match(notCounted, /Collection started on 21 Oct 2026/);
+    // The fixture holds less than 7 days, so the warning comes before the findings, once.
+    assert.match(await page.locator("#sample-note").innerText(), /^Early observations, not established patterns\..*Times are when the collector first saw each price/s);
+    assert.doesNotMatch(await page.locator("#scope").innerText(), /Times are when/);
+    assert.ok(await page.locator("#sample-note").evaluate((n) => n.nextElementSibling.classList.contains("findings")));
     // Terms added by the script get their definitions from the glossary in the page too.
     const dynamic = page.locator('#findings .term, #stats .term, #board-note .term, #lead-pending .term').first();
     if (await dynamic.count()) assert.match(await dynamic.getAttribute("aria-label"), /: \S/);
@@ -179,6 +190,20 @@ function shareSlowest(s) {
     Object.assign(group(s, source, zone).last7, { max, max_start: "2026-10-23T02:15:00Z" });
   }
 }
+
+test("with a full 7-day window there is no warning callout, and the note on collection times moves to the scope", async () => {
+  const { page, errors, close } = await open({ route: routeSummary((s) => { s.collecting_since = "2026-10-01T06:00:00Z"; }) });
+  try {
+    await page.locator("#stats .stat").first().waitFor();
+    assert.equal(await page.locator("#sample-note").isVisible(), false);
+    const scope = await page.locator("#scope").innerText();
+    assert.match(scope, /Rolling 7-day window/);
+    assert.equal(scope.match(/Times are when the collector first saw each price/g).length, 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
 
 test("when the slowest price of several sources is the same interval, the findings and the outlier note say so", async () => {
   const { page, errors, close } = await open({ route: routeSummary(shareSlowest) });
@@ -565,11 +590,17 @@ test("on a phone the menus open on screen and the price board and field list rea
     await cols.click();
     assert.ok(await fits("#zones-table .dt-pop"), "columns menu off screen");
     await page.keyboard.press("Escape");
-    // The board lists each source on its own line, named by the cell, with nothing to scroll.
+    // The board keeps one column per source, named in its header and by each cell, with
+    // nothing to scroll sideways and no row taller than a few lines.
     const board = page.locator(".board-scroll");
     assert.ok(await board.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    assert.ok(await page.locator("#board thead").isVisible());
+    const tallest = Math.max(...await page.locator("#board tr.zd-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height)));
+    assert.ok(tallest <= 130, `a board row is ${tallest}px tall on a phone`);
     const labels = await page.locator("#board td[data-label]").evaluateAll((tds) => tds.map((td) => td.getAttribute("data-label")));
     assert.ok(labels.length > 0 && labels.every((l) => ["eSett", "ENTSO-E", "National TSO"].includes(l)), labels.join());
+    await page.locator("#dict-fold > summary").click();
+    assert.ok(await page.locator(".table-scroll.dict").isVisible());
     assert.ok(await page.locator(".table-scroll.dict").evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
     // A count axis never repeats a value.
     const ticks = await page.locator("#size-chart .tick text").allTextContents();
@@ -1344,4 +1375,101 @@ test("the price board stars the eSett prices the data marks as unconfirmed zeros
   const old = await boardWith(undefined);
   assert.equal(old.stars, 1);
   assert.ok(old.note.includes("* In this data, eSett values of 0.00 have often been replaced by a different value later."), old.note);
+});
+
+test("on a wide screen the price board gives each zone one short row", async () => {
+  // Four hours of prices for the first cell, so it draws its line.
+  const route = routeSummary((s) => { s.now[0].recent = [40, 42.5, 41, 44, 43.2, 45]; });
+  const { page, errors, close } = await open({ route, contextOptions: { viewport: { width: 1366, height: 900 } } });
+  try {
+    await page.locator("#board .px").first().waitFor();
+    const heights = await page.locator("#board tr.zd-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height));
+    assert.ok(heights.length > 0 && Math.max(...heights) <= 72, heights.join());
+    // The four-hour line sits beside the price, not under it.
+    const cell = page.locator("#board td[data-label]").filter({ has: page.locator(".spark") }).first();
+    const [price, spark] = await Promise.all([cell.locator(".px").boundingBox(), cell.locator(".spark").boundingBox()]);
+    assert.ok(spark.x > price.x + price.width && spark.y < price.y + price.height, JSON.stringify({ price, spark }));
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("the lead chart shares one bar between an up and a down product only when they read the same", async () => {
+  const fcrd = (s, dir) => s.groups.filter((g) => g.source === "energidataservice" && g.data === "FCR-D " + dir);
+  const leadChart = async (change) => {
+    const { page, errors, close } = await open({ route: routeSummary(change) });
+    try {
+      await page.locator("#lead-chart .row-hit").first().waitFor();
+      const labels = await page.locator("#lead-chart .row-label").allTextContents();
+      let tip = "";
+      if (labels.includes("Energinet · FCR-D up and down")) {
+        await page.locator('#lead-chart .row-hit[aria-label^="Energinet FCR-D up and down"]').focus();
+        tip = await page.locator("#tooltip").innerText();
+      }
+      assert.deepEqual(errors, []);
+      return { labels, tip };
+    } finally {
+      await close();
+    }
+  };
+  const same = await leadChart((s) => {
+    const down = fcrd(s, "down");
+    for (const g of fcrd(s, "up")) g.last7 = structuredClone(down.find((d) => d.zone === g.zone).last7);
+  });
+  assert.ok(same.labels.includes("Energinet · FCR-D up and down"), same.labels.join(" | "));
+  assert.ok(!same.labels.some((l) => /^Energinet · FCR-D (up|down)$/.test(l)), same.labels.join(" | "));
+  // The tooltip names both products, each with its own figures.
+  assert.match(same.tip, /FCR-D down[^]*Median lead[^]*FCR-D up[^]*Median lead|FCR-D up[^]*Median lead[^]*FCR-D down[^]*Median lead/);
+  const apart = await leadChart((s) => {
+    for (const g of fcrd(s, "up")) for (const k of ["p50", "from_start_p50"]) if (typeof g.last7[k] === "number") g.last7[k] *= 2;
+  });
+  assert.ok(apart.labels.includes("Energinet · FCR-D up") && apart.labels.includes("Energinet · FCR-D down"), apart.labels.join(" | "));
+  assert.ok(!apart.labels.includes("Energinet · FCR-D up and down"));
+});
+
+test("printing shows the folded text and hides the toggles", async () => {
+  const { page, errors, close } = await open();
+  try {
+    await page.locator("#stats .stat").first().waitFor();
+    assert.equal(await page.locator("#g-imbalance dd").isVisible(), false);
+    await page.emulateMedia({ media: "print" });
+    assert.ok(await page.locator("#g-imbalance dd").isVisible());
+    assert.ok(await page.locator(".table-scroll.dict").isVisible());
+    assert.equal(await page.locator("#glossary-fold > summary").isVisible(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("on a 320px phone the price board fits even when every price is later than usual", async () => {
+  // Every newest price is days old, so each cell carries the "Later than usual" badge (shortened to "Later" on a phone), and the
+  // newest per zone the "Newest" one as well.
+  const ZONES = ["DK1", "DK2", "FI", "NO1", "NO2", "NO3", "NO4", "NO5", "SE1", "SE2", "SE3", "SE4"];
+  const tso = { DK: "energidataservice", FI: "fingrid" };
+  const route = routeSummary((s) => {
+    const base = s.groups.find((g) => g.data === "imbalance");
+    s.now = []; s.groups = s.groups.filter((g) => g.data !== "imbalance");
+    ZONES.forEach((zone, z) => ["esett", "entsoe", tso[zone.slice(0, 2)]].filter(Boolean).forEach((source, k) => {
+      s.now.push({ source, zone, interval_start: `2026-10-2${1 + k}T08:45:00Z`, price: -1234.56, prev_price: 1000,
+        unit: "EUR/MWh", published_at: "2026-10-24T09:45:02Z", minutes_since_end: 5000 + z });
+      s.groups.push({ ...structuredClone(base), source, zone });
+    }));
+  });
+  const { page, errors, close } = await open({ route, contextOptions: { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true } });
+  try {
+    await page.locator("#board .badge.late").first().waitFor();
+    assert.equal((await page.locator("#board .badge.late").first().innerText()).trim(), "⚠ Later");
+    assert.equal(await page.locator("#board .badge.late").first().getAttribute("title"), "Older than this source usually is");
+    assert.ok(await page.locator("#board .badge.newest").count() > 0);
+    assert.ok(await page.locator(".board-scroll").evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    const tallest = Math.max(...await page.locator("#board tr.zd-row").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height)));
+    // Four-digit prices and changes plus both badges are the worst case; a row stays a few lines.
+    assert.ok(tallest <= 200, `a board row is ${tallest}px tall`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
 });
