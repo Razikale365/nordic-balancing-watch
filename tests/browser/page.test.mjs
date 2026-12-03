@@ -86,6 +86,8 @@ for (const [name, handle] of [
       await assertExplanationsVisible(page);
       await assertDataBlocksHidden(page);
       assert.match(await page.locator("#empty-state").innerText(), /could not be loaded/);
+      // The explorer's map does nothing without data, so it is hidden with the rest.
+      assert.equal(await page.locator("#ex-map").isVisible(), false);
       // The citation still works, just without the collection start date.
       assert.ok(await page.locator("#cite-copy").isVisible());
       assert.match(await page.locator("#cite-text").innerText(), /\(accessed /);
@@ -1437,6 +1439,9 @@ test("printing shows the folded text and hides the toggles", async () => {
     assert.ok(await page.locator("#g-imbalance dd").isVisible());
     assert.ok(await page.locator(".table-scroll.dict").isVisible());
     assert.equal(await page.locator("#glossary-fold > summary").isVisible(), false);
+    // The other folds keep their label as the heading of the printed text.
+    assert.ok(await page.locator("#dict-fold > summary").isVisible());
+    assert.ok(await page.locator("details.fold > summary", { hasText: "Three changes that are not revisions" }).isVisible());
     assert.deepEqual(errors, []);
   } finally {
     await close();

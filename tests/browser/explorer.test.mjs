@@ -263,6 +263,82 @@ test("an interval older than the published window keeps its address and says it 
   }
 });
 
+// A late change to an interval the zone file has already dropped stays in the revision log
+// (it keeps changes made in the last 7 days).
+test("an aged-out interval with logged changes shows exactly those changes, and nothing from other intervals", async () => {
+  const hash = "#explore?zone=SE3&start=2026-10-17T18:45Z";
+  const late = (source, old, nu, firstAt, revisedAt, interval = "2026-10-17T18:45:00Z", zone = "SE3") => ({
+    source, data: "imbalance", zone, interval_start: interval, interval_minutes: 15, field: "imbalance_price_eur",
+    unit: "EUR/MWh", old, new: nu, first_published_at: firstAt, revised_at: revisedAt, kind: "changed"
+  });
+  const route = routeData({
+    summary: (s) => { s.collecting_since = "2026-10-01T00:00:00Z"; },
+    revisions: (r) => {
+      r.revisions.push(
+        late("esett", 61.2, 64.8, "2026-10-17T20:05:00Z", "2026-10-24T18:10:00Z"),
+        late("esett", 64.8, 66.0, "2026-10-17T20:05:00Z", "2026-10-24T18:40:00Z"),
+        // Neighbours that must not stand in: the next quarter-hour, the same time in another zone, and a 60-minute row.
+        late("entsoe", 10, 11, "2026-10-17T20:05:00Z", "2026-10-24T18:20:00Z", "2026-10-17T19:00:00Z"),
+        late("entsoe", 20, 21, "2026-10-17T20:05:00Z", "2026-10-24T18:20:00Z", "2026-10-17T18:45:00Z", "SE4"),
+        Object.assign(late("entsoe", 30, 31, "2026-10-17T20:05:00Z", "2026-10-24T18:20:00Z"), { interval_minutes: 60 })
+      );
+      r.kept.imbalance += 5; r.kept.imbalance_total += 5;
+    }
+  });
+  const { page, errors, close } = await at(hash, { route });
+  try {
+    const view = await shown(page);
+    assert.equal(view.hash, hash);
+    assert.equal(view.when, "SE3 · 17 Oct 2026, 18:45–19:00 UTC");
+    assert.match(view.msg, /^This interval is older than the 7 days the zone files keep, so its latest values are not shown\. The revision log still holds 2 changes NBW observed to it in the last 7 days, from eSett\./);
+    assert.equal(view.cards.length, 1, "only the source with logged changes for this exact interval");
+    assert.match(view.cards[0], /^eSett\s+Older than 7 days\s+Latest value\s+—/);
+    assert.match(view.cards[0], /First observed by NBW\s+61\.20 at 17 Oct, 20:05 UTC/);
+    assert.match(view.cards[0], /24 Oct, 18:10 UTC\s*61\.20 → 64\.80/);
+    assert.match(view.cards[0], /24 Oct, 18:40 UTC\s*64\.80 → 66\.00/);
+    assert.doesNotMatch(view.cards.join(" "), /10\.00|20\.00|30\.00|31\.00/);
+    assert.equal(view.csv, true);
+    const csv = await csvOf(page);
+    const rows = csv.text.trim().split(/\r?\n/);
+    assert.equal(rows.length, 5, csv.text);
+    assert.ok(rows.slice(1).every((r) => r.startsWith("SE3,2026-10-17T18:45:00Z,2026-10-17T19:00:00Z,eSett,")), csv.text);
+    assert.match(rows[1], /,Latest value,,,Not in the public files,/);
+    assert.match(rows[2], /,First observed value,61\.2,EUR\/MWh,,2026-10-17T20:05:00Z,First observed by NBW,/);
+    assert.match(rows[4], /,Changed,66,EUR\/MWh,Changed,2026-10-24T18:40:00Z,Change observed by NBW,From 64\.80/);
+    assert.equal(await page.locator("#ex-strip-box").evaluate((e) => e.classList.contains("off")), true, "no chart without values");
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
+test("a zone panel opened over an explorer link gives the link back when it closes", async () => {
+  const { page, errors, close } = await at(SE3_1545);
+  try {
+    await shown(page);
+    await page.locator("#board tbody tr").first().locator("td").first().click();
+    await page.locator("#zd[open]").waitFor();
+    assert.match(await page.evaluate(() => location.hash), /^#zone=[A-Z0-9]+$/);
+    await page.keyboard.press("Escape");
+    await page.locator("#zd[open]").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => location.hash), SE3_1545);
+    assert.equal(await page.locator("#ex-when").innerText(), "SE3 · 24 Oct 2026, 15:45–16:00 UTC");
+    // The panel's own explorer link wins over the address it replaced.
+    await page.locator("#board tbody tr").first().locator("td").first().click();
+    await page.locator("#zd[open]").waitFor();
+    const zone = (await page.evaluate(() => location.hash)).slice("#zone=".length);
+    const target = await page.locator("#zd-explore").getAttribute("href");
+    assert.ok(target.startsWith(`#explore?zone=${zone}&start=`), target);
+    await page.locator("#zd-explore").click();
+    await page.locator("#zd[open]").waitFor({ state: "detached" });
+    await page.waitForFunction((z) => document.querySelector("#ex-when").innerText.startsWith(z + " ·"), zone);
+    assert.equal(await page.evaluate(() => location.hash), target);
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
 test("intervals before collection, newer than the data, or not yet over are named as such", async () => {
   for (const [hash, says, clock] of [
     ["#explore?zone=SE3&start=2026-10-20T12:00Z", /^Collection started on 21 Oct 2026, after this interval ended\. NBW has no observations for it\./],
