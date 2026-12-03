@@ -1340,6 +1340,8 @@ test("the zone panel changes its range, steps between zones, downloads its 7 day
 
     await page.locator("#zd-close").click();
     await page.locator("#zd[open]").waitFor({ state: "detached" });
+    // The dialog loses [open] at once; its close event, which restores the address, comes after.
+    await page.waitForFunction((h) => location.hash === h, "").catch(() => {});
     assert.equal(await page.evaluate(() => location.hash), "");
     assert.deepEqual(errors, []);
   } finally {

@@ -321,6 +321,8 @@ test("a zone panel opened over an explorer link gives the link back when it clos
     assert.match(await page.evaluate(() => location.hash), /^#zone=[A-Z0-9]+$/);
     await page.keyboard.press("Escape");
     await page.locator("#zd[open]").waitFor({ state: "detached" });
+    // The dialog loses [open] at once; its close event, which restores the address, comes after.
+    await page.waitForFunction((h) => location.hash === h, SE3_1545).catch(() => {});
     assert.equal(await page.evaluate(() => location.hash), SE3_1545);
     assert.equal(await page.locator("#ex-when").innerText(), "SE3 · 24 Oct 2026, 15:45–16:00 UTC");
     // The panel's own explorer link wins over the address it replaced.

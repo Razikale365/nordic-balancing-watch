@@ -98,6 +98,8 @@ test("a zone panel opens from the board and gives the address back when it close
     await page.locator("#zd-chart svg").first().waitFor();
     await page.keyboard.press("Escape");
     await page.locator("#zd[open]").waitFor({ state: "detached" });
+    // The dialog loses [open] at once; its close event, which restores the address, comes after.
+    await page.waitForFunction((h) => location.hash === h, before).catch(() => {});
     assert.equal(await page.evaluate(() => location.hash), before);
     assert.deepEqual(problems, []);
   } finally {
