@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      skip_smoke:
+        description: Deploy even if the smoke test fails (only when broken live data blocks a fix)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,7 +49,68 @@ jobs:
           tests/browser/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Browser tests (page without JavaScript, without data, and with data)
+        env:
+          NBW_COVERAGE: ${{ runner.temp }}/coverage
         run: node --test tests/browser/*.test.mjs
+
+      # New code in app.js arrives with browser tests: the share of it the tests run must
+      # stay at or above tests/browser/coverage-floor.json.
+      - name: app.js coverage stays above the floor
+        run: node tests/browser/coverage.mjs "$RUNNER_TEMP/coverage" --list
+
+      - name: The smoke test parses
+        run: node --check tests/smoke/site.smoke.mjs
+
+  # Every pull request from this repository gets its own preview, checked against the live data
+  # files: the fixtures cannot show which intervals today's revision log links to.
+  preview:
+    name: Preview and smoke test
+    needs: test
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: nbw-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Deploy a preview
+        id: pages
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site --project-name=nordic-balancing-watch --branch=pr-${{ github.event.pull_request.number }}
+
+      - name: Install Playwright and Chromium
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        run: |
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          tests/browser/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Smoke test the preview with the live data
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        env:
+          NBW_SMOKE_URL: ${{ steps.pages.outputs.deployment-url }}
+        run: |
+          echo "Preview: $NBW_SMOKE_URL"
+          # One retry, so a passing network blip cannot block a release or roll one back.
+          node --test tests/smoke/*.smoke.mjs || { sleep 30; node --test tests/smoke/*.smoke.mjs; }
+
+      - name: Skip preview
+        if: ${{ env.HAS_CLOUDFLARE != 'true' }}
+        run: echo "::notice::Cloudflare secrets are not available to this run; no preview deployed"
 
   # Deploys only after every test above has passed, and only from main (or when started by hand).
   deploy:
@@ -71,6 +137,51 @@ jobs:
       - name: Test the functions
         run: node --test tests/*.test.mjs
 
+      - name: Install Playwright and Chromium
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        run: |
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          tests/browser/node_modules/.bin/playwright install --with-deps chromium
+
+      # The release is checked on its own address with the live data before it goes live.
+      - name: Deploy a release candidate (not live)
+        id: candidate
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy site --project-name=nordic-balancing-watch --branch=release-candidate
+
+      - name: Smoke test the release candidate with the live data
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        continue-on-error: ${{ inputs.skip_smoke == true }}
+        env:
+          NBW_SMOKE_URL: ${{ steps.candidate.outputs.deployment-url }}
+        run: |
+          echo "Release candidate: $NBW_SMOKE_URL"
+          # One retry, so a passing network blip cannot block a release or roll one back.
+          node --test tests/smoke/*.smoke.mjs || { sleep 30; node --test tests/smoke/*.smoke.mjs; }
+
+      # The deployment that is live now, to go back to if the new one fails its check. A token
+      # that cannot read it does not stop the deploy; there is just no automatic rollback.
+      - name: Note the live deployment
+        id: before
+        if: ${{ env.HAS_CLOUDFLARE == 'true' }}
+        continue-on-error: true
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          id=$(curl -fsS -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/pages/projects/nordic-balancing-watch" \
+            | jq -r '.result.canonical_deployment.id // empty')
+          if [ -z "$id" ]; then echo "::warning::Could not read the live deployment; no automatic rollback this run"; exit 1; fi
+          echo "Live before this deploy: $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      # A rollback below restores the site's files, not the database: migrations must stay
+      # compatible with the previous deployment.
       - name: Apply D1 migrations
         if: ${{ env.HAS_CLOUDFLARE == 'true' }}
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
@@ -80,12 +191,49 @@ jobs:
           command: d1 migrations apply nbw-waitlist --remote
 
       - name: Deploy to Cloudflare Pages
+        id: production
         if: ${{ env.HAS_CLOUDFLARE == 'true' }}
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name=nordic-balancing-watch --branch=main
+
+      # The production address can take a moment to serve the new files. A slow switch fails
+      # the run but does not roll back: only a failed smoke test does.
+      - name: Wait until the live site serves this commit
+        id: served
+        if: ${{ env.HAS_CLOUDFLARE == 'true' && inputs.skip_smoke != true }}
+        run: |
+          fetch() { for f in "" app.js style.css; do curl -fsS "https://nordic-balancing-watch.pages.dev/$f?v=$GITHUB_RUN_ID-$1" || echo missing; done; }
+          want=$(cat site/index.html site/app.js site/style.css | sha256sum | cut -d' ' -f1)
+          for i in $(seq 1 36); do
+            got=$(fetch "$i" | sha256sum | cut -d' ' -f1)
+            [ "$got" = "$want" ] && exit 0
+            sleep 5
+          done
+          echo "::error::The live site does not serve this commit's files after 3 minutes; not rolled back"
+          exit 1
+
+      - name: Smoke test the live site
+        id: live
+        if: ${{ env.HAS_CLOUDFLARE == 'true' && inputs.skip_smoke != true }}
+        env:
+          NBW_SMOKE_URL: https://nordic-balancing-watch.pages.dev
+        run: |
+          # One retry, so a passing network blip cannot block a release or roll one back.
+          node --test tests/smoke/*.smoke.mjs || { sleep 30; node --test tests/smoke/*.smoke.mjs; }
+
+      - name: Roll back to the previous deployment
+        if: ${{ failure() && steps.production.outcome == 'success' && steps.live.outcome == 'failure' && steps.before.outputs.id != '' }}
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIOUS: ${{ steps.before.outputs.id }}
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/pages/projects/nordic-balancing-watch/deployments/$PREVIOUS/rollback" > /dev/null
+          echo "::error::The new deployment failed its smoke test; the live site was rolled back to deployment $PREVIOUS. Revert or fix the commit on main."
 
       - name: Skip deploy
         if: ${{ env.HAS_CLOUDFLARE != 'true' }}

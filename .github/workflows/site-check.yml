@@ -1,0 +1,37 @@
+name: Live site check
+
+# The site's pages are checked against the live data files every three hours: the data changes
+# after every deploy (a revision-log link can point to an interval that has just left the zone
+# files), so a page that passed its deploy check can still break later. A failed run emails the
+# repository owner, like the freshness check. GitHub disables scheduled workflows in a public
+# repository after 60 days without activity; a push, or enabling it on the Actions tab, starts it.
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Pages work with the live data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm ci --prefix tests/browser --ignore-scripts --no-audit --no-fund
+          tests/browser/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Smoke test the live site
+        env:
+          NBW_SMOKE_URL: https://nordic-balancing-watch.pages.dev
+        run: node --test tests/smoke/*.smoke.mjs || { sleep 60; node --test tests/smoke/*.smoke.mjs; }
