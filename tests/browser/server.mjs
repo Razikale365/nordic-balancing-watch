@@ -3,7 +3,8 @@
 // the fixtures, and 404.html for anything unknown.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import { parseHeaders } from "../headers.mjs";
 
@@ -62,10 +63,19 @@ export async function openPage(browser, url, { javaScriptEnabled = true, route, 
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(m.text()); });
   if (route) await page.route(route.match, route.handle);
+  // With NBW_COVERAGE set to a folder, each page records which parts of app.js ran;
+  // tests/browser/coverage.mjs adds them up and fails below the agreed floor.
+  const coverage = process.env.NBW_COVERAGE && javaScriptEnabled;
+  if (coverage) await page.coverage.startJSCoverage({ resetOnNavigation: false });
   await page.goto(url, { waitUntil: "load" });
   return {
     page, errors, context,
     close: async () => {
+      if (coverage) {
+        const runs = (await page.coverage.stopJSCoverage().catch(() => [])).filter((e) => new URL(e.url).pathname === "/app.js");
+        mkdirSync(process.env.NBW_COVERAGE, { recursive: true });
+        writeFileSync(`${process.env.NBW_COVERAGE}/${randomUUID()}.json`, JSON.stringify(runs.map((e) => e.functions)));
+      }
       await context.close();
       if (violations.length) throw new Error("blocked by the Content-Security-Policy:\n" + violations.join("\n"));
     }

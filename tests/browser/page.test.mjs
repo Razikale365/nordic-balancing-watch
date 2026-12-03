@@ -1301,6 +1301,54 @@ async function openSe3(change) {
   });
   return { ...opened, text };
 }
+// The panel's own controls: the range buttons, stepping to the next and previous zone, the CSV of
+// the zone's 7 days (one row per interval that has a price, first prices beside revised ones),
+// and the close button, which gives the address back.
+test("the zone panel changes its range, steps between zones, downloads its 7 days as CSV and closes", async () => {
+  const { page, errors, close } = await open({ route: routeSummary((s) => { s.now.push({ ...s.now.find((e) => e.zone === "SE3"), zone: "SE4" }); }) });
+  try {
+    await page.locator("tr.zd-row[data-zone=SE3]").click();
+    await page.locator("#zd-chart .zd-hit").first().waitFor();
+    assert.equal(await page.locator("#zd-title").innerText(), "SE3 · Sweden");
+    assert.equal(await page.locator('#zd-range button[data-n="96"]').getAttribute("aria-pressed"), "true");
+    const day = await page.locator("#zd-sub").innerText();
+    await page.locator('#zd-range button[data-n="672"]').click();
+    assert.equal(await page.locator('#zd-range button[data-n="672"]').getAttribute("aria-pressed"), "true");
+    assert.notEqual(await page.locator("#zd-sub").innerText(), day, "the 7-day range shows a longer span");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#zd-csv").click()]);
+    assert.equal(download.suggestedFilename(), "nordic-imbalance-SE3-7-days.csv");
+    const chunks = [];
+    for await (const c of await download.createReadStream()) chunks.push(c);
+    const rows = Buffer.concat(chunks).toString("utf8").trim().split(/\r?\n/).map((r) => r.split(","));
+    assert.deepEqual(rows[0], ["Interval start (UTC)", "eSett (EUR/MWh)", "ENTSO-E (EUR/MWh)", "eSett first price before a change",
+      "ENTSO-E first price before a change", "eSett direction", "eSett mFRR up (EUR/MWh)", "eSett mFRR down (EUR/MWh)"]);
+    const start = Date.parse(ZONE_SE3.start), kept = [];
+    ZONE_SE3.direction.forEach((_, i) => { if (ZONE_SE3.series.esett[i] != null || ZONE_SE3.series.entsoe[i] != null) kept.push(i); });
+    assert.equal(rows.length - 1, kept.length, "one row per interval with a price");
+    assert.ok(rows.slice(1).every((r, k) => r[0] === new Date(start + kept[k] * 900000).toISOString().replace(".000Z", "Z")));
+    const revised = rows.find((r) => r[0] === "2026-10-24T15:45:00Z");
+    assert.deepEqual(revised, ["2026-10-24T15:45:00Z", "120", "120", "98.5", "98.5", "1", "120", "40"]);
+
+    // Stepping moves to the neighbouring zone and back; the address follows.
+    await page.locator("#zd-next").click();
+    await page.waitForFunction(() => !document.querySelector("#zd-title").innerText.startsWith("SE3"));
+    assert.match(await page.evaluate(() => location.hash), /^#zone=(?!SE3$)[A-Z0-9]+$/);
+    await page.locator("#zd-prev").click();
+    await page.waitForFunction(() => document.querySelector("#zd-title").innerText === "SE3 · Sweden");
+    assert.equal(await page.evaluate(() => location.hash), "#zone=SE3");
+
+    await page.locator("#zd-close").click();
+    await page.locator("#zd[open]").waitFor({ state: "detached" });
+    // The dialog loses [open] at once; its close event, which restores the address, comes after.
+    await page.waitForFunction((h) => location.hash === h, "").catch(() => {});
+    assert.equal(await page.evaluate(() => location.hash), "");
+    assert.deepEqual(errors, []);
+  } finally {
+    await close();
+  }
+});
+
 const STAND_IN = "that no other source confirms. For Finland, eSett’s first figure can be a stand-in that is replaced later.";
 
 test("a zone file that lists unconfirmed zeros gets the new note and leaves them out of the disagreements", async () => {

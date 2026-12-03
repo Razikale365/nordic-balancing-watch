@@ -55,7 +55,11 @@ repository. The site reads them through a small Pages Function (`functions/data/
 that fetches only these files from that branch, rejects anything that is not schema-1 JSON,
 and caches them at the edge for five minutes. New data therefore needs no redeploy; the site
 is deployed only when its code changes, by the `deploy` job of the CI workflow, which starts
-after the tests have passed on `main` (or when run by hand).
+after the tests have passed on `main` (or when run by hand). It first deploys a release
+candidate to its own address and runs the smoke test there against the live data; only then
+does it deploy to production, run the smoke test again, and roll back to the previous
+deployment if that fails. Every pull request from this repository also gets a preview
+(`pr-<number>`) with the same smoke test.
 
 ## Data sources and licences
 
@@ -117,7 +121,20 @@ python -m pytest -q                        # check_data.py and check_live.py tes
 node --test tests/*.test.mjs               # functions, page metadata and security header tests
 node --test tests/browser/*.test.mjs       # the page in Chromium (needs Playwright)
 python scripts/check_data.py tests/fixtures/data
+NBW_SMOKE_URL=https://nordic-balancing-watch.pages.dev node --test tests/smoke/*.smoke.mjs
 ```
+
+The smoke test (`tests/smoke/`) checks a deployed copy of the site against the data it really
+serves: the page loads without errors, every interval link in the revision log opens a view
+with values or logged changes for that interval, every zone shows a source in the explorer, the
+zone panel gives the address back when it closes, and the page does not scroll sideways at 320,
+360 or 768 px. The fixtures cannot show what today's data links to, so the `Live site check`
+workflow also runs it against the live site every three hours.
+
+With `NBW_COVERAGE=<folder>`, the browser tests record which parts of `app.js` ran;
+`node tests/browser/coverage.mjs <folder> --list` adds them up, lists the functions no test
+runs, and fails below the floor in `tests/browser/coverage-floor.json`. CI runs it on every
+push, so new code in `app.js` arrives with tests. Raise the floor when coverage rises.
 
 `scripts/check_live.py` does the same checks on the live site's data, in two jobs. "Collector
 and site" fails when a data file is more than 45 minutes old, when more than a tenth of the
