@@ -851,5 +851,8 @@ td .muted, .muted { color: var(--muted); }
   /* Folded text prints in full; the script also opens the folds before printing, for browsers
      without ::details-content. */
   details.fold::details-content { content-visibility: visible; display: block; }
-  details.fold > summary { display: none; }
+  /* A fold's label prints as the heading of its text; the glossary's "Show" toggle does not. */
+  details.fold > summary { display: block; color: var(--ink); text-decoration: none; }
+  details.fold > summary::before { display: none; }
+  #glossary-fold > summary { display: none; }
 }

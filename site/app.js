@@ -2147,7 +2147,10 @@
     var dlg = $("zd");
     zd.zone = zone;
     if (!dlg.open) dlg.showModal();
-    history.replaceState(null, "", "#zone=" + zone);
+    /* The panel's address stands in for the page's while it is open; the one it replaced
+       (an explorer link, say) comes back when it closes. */
+    if (!/^#zone=/.test(location.hash)) zd.backHash = location.hash;
+    history.replaceState(null, "", location.pathname + location.search + "#zone=" + zone);
     $("zd-title").textContent = zone + " · " + country(zone);
     if (zd.data[zone] && Date.now() - zd.at[zone] < 5 * 60000) { zdRender(); return; }
     ["zd-sub", "zd-note", "zd-asof"].forEach(function (id) { $(id).textContent = ""; });
@@ -2455,7 +2458,8 @@
     dlg.addEventListener("close", function () {
       zd.zone = null;
       hideTip();
-      if (/^#zone=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
+      if (/^#zone=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + (zd.backHash || ""));
+      zd.backHash = "";
     });
     window.addEventListener("hashchange", zdFromHash);
   }
@@ -2619,20 +2623,36 @@
     else if (i !== Math.floor(i)) sl.where = "off-grid";
     else if (i < 0) sl.where = "aged-out";
     else if (i >= n) sl.where = ms + ZD_STEP > Date.now() ? "not-ended" : "not-yet";
-    if (sl.where !== "in") return sl;
-
     var kept = state.kept;
     sl.logCut = !!(kept && typeof kept.imbalance === "number" && typeof kept.imbalance_total === "number" && kept.imbalance < kept.imbalance_total);
+    /* Only the log entries for this exact zone and quarter-hour; no other interval stands in. */
     var log = (state.revisions || []).filter(function (r) {
       return r && r.data === "imbalance" && r.zone === zone && validTime(r.interval_start) && validTime(r.revised_at) &&
         Date.parse(r.interval_start) === ms && (r.interval_minutes == null || r.interval_minutes === 15);
     });
+    var byTime = function (a, b) { return Date.parse(a.revised_at) - Date.parse(b.revised_at); };
+    /* The zone file has dropped this interval, but a change made to it within the log's window
+       is still in the log: those changes are all that can be shown. */
+    if (sl.where === "aged-out") {
+      var seen = {};
+      log.forEach(function (r) { seen[r.source] = true; });
+      sl.logged = Object.keys(seen).sort(function (a, b) {
+        return CAT_ORDER.indexOf(cat(a)) - CAT_ORDER.indexOf(cat(b)) || a.localeCompare(b);
+      }).map(function (s) {
+        var events = log.filter(function (r) { return r.source === s; }).sort(byTime);
+        var e0 = events[0];
+        var first = !sl.logCut && typeof e0.old === "number" && validTime(e0.first_published_at)
+          ? { value: e0.old, at: e0.first_published_at } : null;
+        return { source: s, events: events, first: first };
+      });
+      return sl;
+    }
+    if (sl.where !== "in") return sl;
     var now = (state.summary && state.summary.now) || [];
     var srcs = exSources(d);
     srcs.forEach(function (s) {
       var v = d.series[s][i];
-      var events = log.filter(function (r) { return r.source === s; })
-        .sort(function (a, b) { return Date.parse(a.revised_at) - Date.parse(b.revised_at); });
+      var events = log.filter(function (r) { return r.source === s; }).sort(byTime);
       var zrev = d.revisions.filter(function (r) { return r[0] === i && r[1] === s; })[0];
       /* First observed, from the best record the files have: the zone file's first price, the
          log's first entry (only when the log is whole, or an earlier change may be missing),
@@ -2660,6 +2680,14 @@
     var start = exFull(sl.ms), end = exFull(sl.ms + ZD_STEP);
     var rows = [["Zone", "Interval start (UTC)", "Interval end (UTC)", "Source", "Row", "Value", "Unit", "Status", "Time (UTC)", "Time meaning", "Note"]];
     var NO_PUB = "Source publication time is not in the public files";
+    (sl.logged || []).forEach(function (x) {
+      var row = function (kind, value, at, meaning, note, how) {
+        rows.push([sl.zone, start, end, srcName(x.source), kind, value, value == null ? "" : "EUR/MWh", how || "", at || "", meaning || "", note || ""]);
+      };
+      row("Latest value", null, "", "", "Older than the 7 days the zone files keep; only the logged changes below remain", "Not in the public files");
+      if (x.first) row("First observed value", x.first.value, x.first.at, "First observed by NBW", NO_PUB);
+      exEventRows(x.events, row);
+    });
     sl.sources.forEach(function (x) {
       var row = function (kind, value, status, at, meaning, note) {
         rows.push([sl.zone, start, end, srcName(x.source), kind, value, value == null ? "" : "EUR/MWh", status, at || "", meaning || "", note || ""]);
@@ -2667,14 +2695,17 @@
       row("Latest value", x.value, x.status.label, sl.d.generated_at, "Data file generated", x.status.csv || x.status.detail);
       if (x.first) row("First observed value", x.first.value, "", x.first.at, "First observed by NBW", NO_PUB);
       else row("First observed value", null, "Not in the public files", "", "", NO_PUB);
-      x.events.forEach(function (r) {
-        var how = r.kind === "withdrawn" && r.withdrawal ? "Withdrawn: " + (r.withdrawal === "removed" ? "row removed" : "price blanked") : KIND_LABEL[r.kind] || "Changed";
-        row(KIND_LABEL[r.kind] || "Changed", r.new == null ? null : r.new, how, r.revised_at, "Change observed by NBW",
-          typeof r.old === "number" ? "From " + fmtPrice(r.old) : "");
-      });
+      exEventRows(x.events, function (kind, value, at, meaning, note, how) { row(kind, value, how, at, meaning, note); });
       if (x.changedUnlogged) row("Changed", x.value, "Changed", "", "", "Changed after first observation; the time of the change is not in the public files");
     });
     return rows;
+  }
+  function exEventRows(events, row) {
+    events.forEach(function (r) {
+      var how = r.kind === "withdrawn" && r.withdrawal ? "Withdrawn: " + (r.withdrawal === "removed" ? "row removed" : "price blanked") : KIND_LABEL[r.kind] || "Changed";
+      row(KIND_LABEL[r.kind] || "Changed", r.new == null ? null : r.new, r.revised_at, "Change observed by NBW",
+        typeof r.old === "number" ? "From " + fmtPrice(r.old) : "", how);
+    });
   }
 
   /* --- the map: every zone shaded by its eSett price at the chosen interval --- */
@@ -2917,16 +2948,38 @@
     return "<b>The sources differ:</b> " + vals.map(function (x) { return esc(srcName(x.source)) + " " + fmtPrice(x.value); }).join(", ") + " EUR/MWh.";
   }
 
-  function exCard(x, sl) {
-    var when = function (iso) { return esc(dateTime(iso)) + " " + esc(tzName(iso)); };
-    var row = function (label, body) { return "<div><dt>" + label + "</dt><dd>" + body + "</dd></div>"; };
-    var none = function (text) { return '<span class="muted">' + text + "</span>"; };
-    var later = x.events.map(function (r) {
+  function exWhen(iso) { return esc(dateTime(iso)) + " " + esc(tzName(iso)); }
+  function exEvents(events) {
+    return events.map(function (r) {
       var what = r.kind === "withdrawn"
         ? fmtPrice(r.old) + " → withdrawn" + (r.withdrawal ? " (" + (r.withdrawal === "removed" ? "row removed" : "price blanked") + ")" : "")
         : fmtPrice(r.old) + " → <b>" + fmtPrice(r.new) + "</b>";
-      return '<li><time>' + when(r.revised_at) + "</time>" + what + ' <span class="tag ' + esc(r.kind || "") + '">' + esc(KIND_LABEL[r.kind] || "Changed") + "</span></li>";
+      return '<li><time>' + exWhen(r.revised_at) + "</time>" + what + ' <span class="tag ' + esc(r.kind || "") + '">' + esc(KIND_LABEL[r.kind] || "Changed") + "</span></li>";
     });
+  }
+
+  /* A source of an interval the zone file no longer holds: only what the log recorded. */
+  function exLoggedCard(x, sl) {
+    var row = function (label, body) { return "<div><dt>" + label + "</dt><dd>" + body + "</dd></div>"; };
+    var none = function (text) { return '<span class="muted">' + text + "</span>"; };
+    return '<article class="ex-src" aria-label="' + esc(srcName(x.source)) + '">' +
+      '<header><h4>' + srcCell(x.source) + '</h4><span class="tag">Older than 7 days</span></header>' +
+      '<p class="ex-cap">Latest value</p>' +
+      '<p class="ex-big">—</p>' +
+      '<p class="ex-detail">No longer in the public zone file; only the logged changes remain.</p>' +
+      "<dl>" +
+      row("First observed by NBW", x.first ? "<b>" + fmtPrice(x.first.value) + "</b> at " + exWhen(x.first.at)
+        : none("Not in the public files" + (sl.logCut ? " (the public log was cut)" : ""))) +
+      row("Observed afterwards", '<ol class="ex-events">' + exEvents(x.events).join("") + "</ol>") +
+      row("Source’s own publication time", none("Not in the public files")) +
+      "</dl></article>";
+  }
+
+  function exCard(x, sl) {
+    var when = exWhen;
+    var row = function (label, body) { return "<div><dt>" + label + "</dt><dd>" + body + "</dd></div>"; };
+    var none = function (text) { return '<span class="muted">' + text + "</span>"; };
+    var later = exEvents(x.events);
     if (x.changedUnlogged) {
       later.push("<li>Changed" + (x.value != null ? " to <b>" + fmtPrice(x.value) + "</b>" : "") +
         '; when is not in the public log <span class="tag changed">Changed</span></li>');
@@ -2947,6 +3000,21 @@
   function exBody(d) {
     var sl = exSlice(d, ex.zone, ex.start);
     exClear();
+    if (sl.where === "aged-out" && sl.logged.length) {
+      var n = sl.logged.reduce(function (t, x) { return t + x.events.length; }, 0);
+      ex.slice = sl;
+      $("ex-csv").disabled = false;
+      exSay("<b>This interval is older than the 7 days the zone files keep,</b> so its latest values are not shown. " +
+        "The revision log still holds " + (n === 1 ? "1 change" : n + " changes") + " NBW observed to it in the last 7 days" +
+        (sl.logged.length === 1 ? ", from " + esc(srcName(sl.logged[0].source)) : "") +
+        (sl.logCut ? " (the public log was cut, so others may be missing)" : "") + ".");
+      $("ex-cmp").innerHTML = sl.logged.map(function (x) { return exLoggedCard(x, sl); }).join("");
+      $("ex-notes").innerHTML =
+        "<li>The zone files keep the last 7 days of intervals. The revision log keeps changes made in the last 7 days, so a late change to an older interval stays in the log after the interval has left the zone file.</li>" +
+        "<li>Only changes logged for this exact zone and quarter-hour are listed. A source with no logged change is not shown, and nothing from another interval is shown in place of a value.</li>" +
+        (sl.logCut ? "<li>The public revision log was cut and does not hold every imbalance price change in the window.</li>" : "");
+      return;
+    }
     if (sl.where !== "in") { exSay(EX_WHERE[sl.where](d)); return; }
     ex.slice = sl;
     $("ex-csv").disabled = false;
@@ -3166,7 +3234,7 @@
         if (window.innerWidth === w) return;
         w = window.innerWidth;
         clearTimeout(t);
-        t = setTimeout(function () { renderCharts(); zdRender(); if (ex.slice) exStrip(ex.slice); }, 150);
+        t = setTimeout(function () { renderCharts(); zdRender(); if (ex.slice && ex.slice.sources.length) exStrip(ex.slice); }, 150);
       });
       setInterval(function () {
         renderStatus(state.summary);
@@ -3181,6 +3249,8 @@
   }).catch(function (err) {
     if (window.console) console.warn("summary data unavailable:", err.message || err);
     $("empty-state").hidden = false;
+    /* With the script running but no data, the explorer's map would look usable and do nothing. */
+    document.querySelector(".ex-layout").hidden = true;
     renderCitation({});
   });
 })();
