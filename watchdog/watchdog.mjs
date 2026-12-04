@@ -12,6 +12,10 @@
 // - on Mondays at 12:00 UTC with test_alert set, so that run fails on purpose and its
 //   notification shows that the whole chain still works.
 // Only runs on the monitored branch count, and the weekly test run is never one of them.
+//
+// Every three hours it also starts the Live site check workflow (SITE_CHECK_WORKFLOW), which
+// GitHub's own schedule for it did not run at all in its first day. That start does not depend
+// on the data check: a failure in one never stops the other.
 
 export const MAX_AGE_MINUTES = 45; // the same limit as scripts/check_live.py
 export const FULL_CHECK_EVERY_MINUTES = 60;
@@ -61,8 +65,15 @@ export function decide({ problem, lastRun, now, weeklyTest }) {
   return null;
 }
 
-function workflowApi(env, fetchImpl, path, init = {}) {
-  const url = `https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${env.WORKFLOW}${path}`;
+// The tick that starts the Live site check: the one at a quarter past every third hour (UTC),
+// away from the weekly test tick (Monday 12:00).
+export function isSiteCheckTick(scheduledTime) {
+  const t = new Date(scheduledTime);
+  return t.getUTCHours() % 3 === 0 && t.getUTCMinutes() >= 15 && t.getUTCMinutes() < 30;
+}
+
+function workflowApi(env, fetchImpl, path, init = {}, workflow = env.WORKFLOW) {
+  const url = `https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${workflow}${path}`;
   return fetchImpl(url, {
     ...init,
     headers: {
@@ -107,8 +118,30 @@ export async function checkOnce(env, fetchImpl = fetch, now = Date.now(), schedu
   return action;
 }
 
+// Starts the Live site check on its tick. Returns "site check", "nothing" or "no token".
+export async function startSiteCheck(env, fetchImpl = fetch, scheduledTime = Date.now()) {
+  if (!env.SITE_CHECK_WORKFLOW || !isSiteCheckTick(scheduledTime)) return "nothing";
+  if (!env.GITHUB_TOKEN) {
+    console.error("Live site check is due, but no GITHUB_TOKEN secret is set");
+    return "no token";
+  }
+  const workflow = env.SITE_CHECK_WORKFLOW;
+  const started = await workflowApi(
+    env,
+    fetchImpl,
+    "/dispatches",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ref: env.GITHUB_REF }) },
+    workflow
+  );
+  if (!started.ok) throw new Error(`Starting ${workflow} returned HTTP ${started.status}`);
+  console.log(`Started ${workflow}`);
+  return "site check";
+}
+
 export default {
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(checkOnce(env, fetch, Date.now(), controller.scheduledTime));
+    const at = controller.scheduledTime;
+    ctx.waitUntil(checkOnce(env, fetch, Date.now(), at));
+    ctx.waitUntil(startSiteCheck(env, fetch, at));
   }
 };

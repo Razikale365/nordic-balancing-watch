@@ -4,9 +4,11 @@ import {
   checkOnce,
   dataProblem,
   decide,
+  isSiteCheckTick,
   isWeeklyTest,
   lastMonitoringRun,
   MAX_AGE_MINUTES,
+  startSiteCheck,
   TEST_RUN_NAME
 } from "../watchdog/watchdog.mjs";
 
@@ -16,6 +18,7 @@ const ENV = {
   DATA_URL: "https://nbw.example.pages.dev/data/summary.json",
   GITHUB_REPO: "owner/repo",
   WORKFLOW: "freshness.yml",
+  SITE_CHECK_WORKFLOW: "site-check.yml",
   GITHUB_REF: "main",
   GITHUB_TOKEN: "test-token"
 };
@@ -152,4 +155,68 @@ test("without a token, nothing is started", async () => {
 test("a rejected request fails the tick, so it shows in the Worker's logs", async () => {
   const { impl } = fakeFetch({ summary: STALE, lastRun: run(90), dispatchStatus: 401 });
   await assert.rejects(checkOnce(ENV, impl, NOW), /HTTP 401/);
+});
+
+test("the Live site check starts at a quarter past every third hour, and only then", async () => {
+  const at = (iso) => Date.parse(iso);
+  for (const iso of ["2026-11-17T00:15:00Z", "2026-11-17T03:15:00Z", "2026-11-17T21:29:00Z"]) {
+    assert.equal(isSiteCheckTick(at(iso)), true, iso);
+  }
+  for (const iso of ["2026-11-17T03:00:00Z", "2026-11-17T03:30:00Z", "2026-11-17T04:15:00Z"]) {
+    assert.equal(isSiteCheckTick(at(iso)), false, iso);
+  }
+  // Eight starts a day: one tick in every three hours.
+  const ticks = Array.from({ length: 96 }, (_, i) => NOW + i * 15 * 60000);
+  assert.equal(ticks.filter(isSiteCheckTick).length, 8);
+
+  const tick = at("2026-11-17T12:15:00Z");
+  const due = fakeFetch({ summary: FRESH });
+  assert.equal(await startSiteCheck(ENV, due.impl, tick), "site check");
+  assert.deepEqual(due.dispatches(), [{ ref: "main" }]);
+  const dispatch = due.calls.at(-1);
+  assert.equal(
+    dispatch.url,
+    "https://api.github.com/repos/owner/repo/actions/workflows/site-check.yml/dispatches"
+  );
+  assert.equal(dispatch.headers.authorization, "Bearer test-token");
+
+  const off = fakeFetch({ summary: FRESH });
+  assert.equal(await startSiteCheck(ENV, off.impl, NOW), "nothing");
+  assert.equal(off.calls.length, 0);
+
+  const { SITE_CHECK_WORKFLOW, ...unset } = ENV;
+  assert.equal(await startSiteCheck(unset, off.impl, tick), "nothing");
+  const { GITHUB_TOKEN, ...noToken } = ENV;
+  assert.equal(await startSiteCheck(noToken, off.impl, tick), "no token");
+  assert.equal(off.calls.length, 0);
+
+  const rejected = fakeFetch({ summary: FRESH, dispatchStatus: 403 });
+  await assert.rejects(startSiteCheck(ENV, rejected.impl, tick), /site-check\.yml returned HTTP 403/);
+});
+
+test("the data check and the Live site check run independently on the same tick", async () => {
+  const tick = Date.parse("2026-11-17T12:15:00Z");
+  // The data check's run listing fails; the site check still starts.
+  const calls = [];
+  const impl = async (url, init = {}) => {
+    calls.push({ url, method: init.method ?? "GET" });
+    if (url === ENV.DATA_URL) return Response.json(FRESH);
+    if (url.includes("/runs?")) return new Response(null, { status: 500 });
+    if (url.endsWith("/dispatches")) return new Response(null, { status: 204 });
+    throw new Error(`unexpected ${url}`);
+  };
+  const { default: worker } = await import("../watchdog/watchdog.mjs");
+  const pending = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    await worker.scheduled({ scheduledTime: tick }, ENV, { waitUntil: (p) => pending.push(p) });
+    // scheduled() hands over the data check first, then the site check.
+    const results = await Promise.allSettled(pending);
+    assert.equal(results[0].status, "rejected");
+    assert.deepEqual(results[1], { status: "fulfilled", value: "site check" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.ok(calls.some((c) => c.method === "POST" && c.url.endsWith("/site-check.yml/dispatches")));
 });

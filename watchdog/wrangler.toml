@@ -14,4 +14,5 @@ crons = ["*/15 * * * *"]
 DATA_URL = "https://nordic-balancing-watch.pages.dev/data/summary.json"
 GITHUB_REPO = "Razikale365/nordic-balancing-watch"
 WORKFLOW = "freshness.yml"
+SITE_CHECK_WORKFLOW = "site-check.yml"
 GITHUB_REF = "main"

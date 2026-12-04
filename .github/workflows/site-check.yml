@@ -5,6 +5,8 @@ name: Live site check
 # files), so a page that passed its deploy check can still break later. A failed run emails the
 # repository owner, like the freshness check. GitHub disables scheduled workflows in a public
 # repository after 60 days without activity; a push, or enabling it on the Actions tab, starts it.
+# GitHub's schedule did not run this at all in its first day, so the Cloudflare Worker in
+# watchdog/ also starts it every three hours (workflow_dispatch on main).
 on:
   schedule:
     - cron: "23 */3 * * *"
