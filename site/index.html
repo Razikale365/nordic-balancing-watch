@@ -504,6 +504,7 @@
                   <tr><td><code>now[]</code></td><td>Latest priced interval per source and zone, with price and minutes since it ended</td></tr>
                   <tr><td><code>revisions[]</code></td><td>One change: interval, field and unit, old and new value, first published and revised times (UTC), and a kind: changed or withdrawn (revisions; <code>withdrawal</code> says removed or blanked), completed (by a later auction), filled (a 0.00 another source already had the price for) or unresolved (a change from 0.00 no other source could confirm). For a change from 0.00, <code>others</code> lists what each other source held at that moment</td></tr>
                   <tr><td><code>unconfirmed_zeros</code> (zone files), <code>now[].unconfirmed_zero</code></td><td>eSett Finland only: the intervals where eSett shows 0.00 and no other source does, and whether the latest eSett price is such a 0.00</td></tr>
+                  <tr><td><code>withheld_last_end</code> (DK zone files)</td><td>Energinet only: the end of its last priced interval. Its imbalance prices are not under CC BY 4.0, so they are collected but not shown or listed; the publication timings and counts for Energinet are still given</td></tr>
                 </tbody>
               </table>
             </div>
@@ -541,7 +542,7 @@
             <div id="g-entsoe"><dt>ENTSO-E</dt>
               <dd>The association of European grid operators. Its Transparency Platform republishes market data from every member country.</dd></div>
             <div id="g-tso"><dt>TSO (national grid operator)</dt>
-              <dd>Energinet in Denmark, Fingrid in Finland, Statnett in Norway and Svenska kraftnät in Sweden. Energinet and Fingrid publish imbalance prices on their own open-data sites.</dd></div>
+              <dd>Energinet in Denmark, Fingrid in Finland, Statnett in Norway and Svenska kraftnät in Sweden. Energinet and Fingrid publish imbalance prices on their own open-data sites. Energinet&rsquo;s are excluded from its CC BY 4.0 licence, so this site times them but does not show them.</dd></div>
             <div id="g-brp"><dt>Balance responsible party</dt>
               <dd>A company that has taken on the financial responsibility for a group of producers or consumers being in balance. It pays or receives the imbalance price.</dd></div>
             <div id="g-median"><dt>Median</dt>
@@ -631,9 +632,9 @@
         <h2>Data sources and licences</h2>
         <ul>
           <li><a href="https://www.esett.com/" rel="noopener">eSett</a>, Nordic imbalance settlement &middot; provider&rsquo;s terms</li>
-          <li><a href="https://www.energidataservice.dk/" rel="noopener">Energinet, Energi Data Service</a> &middot; CC BY 4.0</li>
+          <li><a href="https://www.energidataservice.dk/" rel="noopener">Energinet, Energi Data Service</a> &middot; reserve prices CC BY 4.0; imbalance prices timed only, not shown (<a href="https://www.energidataservice.dk/terms-and-conditions" rel="noopener">not under CC BY</a>)</li>
           <li><a href="https://data.fingrid.fi/" rel="noopener">Fingrid open data</a> &middot; CC BY 4.0</li>
-          <li><a href="https://transparency.entsoe.eu/" rel="noopener">ENTSO-E Transparency Platform</a> &middot; provider&rsquo;s terms</li>
+          <li><a href="https://transparency.entsoe.eu/" rel="noopener">ENTSO-E Transparency Platform</a> &middot; imbalance prices CC BY 4.0</li>
           <li><a href="https://data.svk.se/" rel="noopener">Svenska kraftn&auml;t Data Service</a> &middot; provider&rsquo;s terms</li>
         </ul>
       </div>

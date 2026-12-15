@@ -218,6 +218,22 @@ def test_last_period_end_comes_from_the_price_grid():
     assert check_live.last_period_end(zf, "missing") is None
 
 
+def test_a_withheld_provider_is_timed_from_its_last_end_without_a_series():
+    # Energinet's imbalance prices are not republished, so its zone-file entry is only a time.
+    zf = zone_file("DK1", NOW, {"esett": NOW})
+    zf["withheld_last_end"] = {"energidataservice": "2026-11-20T23:00:00Z"}
+    assert "energidataservice" not in zf["series"]
+    assert check_live.last_period_end(zf, "energidataservice") == NOW - timedelta(minutes=15)
+    s = summary()
+    eds = next(g for g in s["groups"] if g["data"] == "imbalance" and g["zone"] == "DK1")
+    s["groups"] = [{**eds, "source": "energidataservice"}]
+    (found,) = check_live.extract(s, {"DK1": zf})
+    assert found.last_end == NOW - timedelta(minutes=15) and check_live.is_current(found)
+    del zf["withheld_last_end"]
+    (found,) = check_live.extract(s, {"DK1": zf})
+    assert found.last_end is None  # without it the provider is reported as having no price
+
+
 def test_extract_ignores_other_providers_and_skips_missing_zone_files():
     s = summary()
     zf = zone_file("DK1", GENERATED, {"esett": GENERATED, "svk": GENERATED})
