@@ -356,6 +356,15 @@ def check_zone(data, name, errors):
             errors.append(f"{name}: unconfirmed_zeros must be a strictly increasing list of grid indices")
         elif uz and not (isinstance(esett, list) and all(esett[i] == 0 and esett[i] is not None for i in uz)):
             errors.append(f"{name}: unconfirmed_zeros must point at eSett values of 0")
+    # Optional: for each source whose prices are collected but not republished (Energinet's
+    # imbalance prices are not under CC BY 4.0), only the end of its last priced interval.
+    withheld = data.get("withheld_last_end")
+    if withheld is not None:
+        if not (isinstance(withheld, dict) and withheld
+                and all(s in SOURCES and is_ts(t) for s, t in withheld.items())):
+            errors.append(f"{name}: withheld_last_end must map known sources to ISO timestamps ending in Z")
+        elif set(withheld) & set(series):
+            errors.append(f"{name}: a source in withheld_last_end must not also have a series")
     revs = data.get("revisions")
     if not isinstance(revs, list):
         errors.append(f"{name}: revisions must be a list")

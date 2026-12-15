@@ -110,7 +110,13 @@ def parse_ts(value):
 
 
 def last_period_end(zone_file, source):
-    """End of the last non-null 15-minute period of a provider in a zone file, or None."""
+    """End of the last non-null 15-minute period of a provider in a zone file, or None.
+
+    A provider whose prices are collected but not republished (Energinet's imbalance prices)
+    has no series; the zone file gives only that end, as withheld_last_end."""
+    withheld = zone_file.get("withheld_last_end")
+    if isinstance(withheld, dict) and source in withheld:
+        return parse_ts(withheld[source])
     start = parse_ts(zone_file.get("start"))
     series = zone_file.get("series")
     values = series.get(source) if isinstance(series, dict) else None

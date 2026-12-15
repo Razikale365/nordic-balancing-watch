@@ -64,9 +64,14 @@ deployment if that fails. Every pull request from this repository also gets a pr
 ## Data sources and licences
 
 - [eSett](https://www.esett.com/) — see the provider's terms
-- [Energinet Energi Data Service](https://www.energidataservice.dk/) — CC BY 4.0
+- [Energinet Energi Data Service](https://www.energidataservice.dk/) — CC BY 4.0, which covers the
+  reserve (FCR, aFRR, mFRR) prices the site shows. Its Imbalance Price dataset is excluded from
+  CC BY 4.0 ([terms](https://www.energidataservice.dk/terms-and-conditions)), so the site times
+  Energinet's imbalance prices but does not show or republish them; Denmark's imbalance prices on
+  the site come from eSett and ENTSO-E.
 - [Fingrid open data](https://data.fingrid.fi/) — CC BY 4.0
-- [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/) — see the provider's terms
+- [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/) — imbalance prices are on ENTSO-E's
+  list of data free to re-use under CC BY 4.0
 - [Svenska kraftnät Data Service](https://data.svk.se/) — see the provider's terms
 
 The site is not affiliated with any of these organisations. The price data belongs to its

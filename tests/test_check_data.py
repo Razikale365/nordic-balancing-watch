@@ -394,6 +394,28 @@ def test_bad_unconfirmed_zeros_fail(tmp_path):
         assert "unconfirmed_zeros must" in res.stderr
 
 
+def test_withheld_last_end_on_a_zone_passes(tmp_path):
+    res = run_check(zone_dir(tmp_path, lambda z: z.update(withheld_last_end={"energidataservice": "2026-10-24T18:45:00Z"})))
+    assert res.returncode == 0, res.stderr
+
+
+def test_bad_withheld_last_end_fails(tmp_path):
+    cases = [{}, [], {"energidataservice": "yesterday"}, {"unknown": "2026-10-24T18:45:00Z"},
+             {"energidataservice": None}]
+    for n, bad in enumerate(cases):
+        d = tmp_path / f"h{n}"
+        d.mkdir()
+        res = run_check(zone_dir(d, lambda z, bad=bad: z.update(withheld_last_end=bad)))
+        assert res.returncode != 0, bad
+        assert "withheld_last_end must map" in res.stderr
+
+
+def test_a_withheld_source_cannot_also_have_a_series(tmp_path):
+    res = run_check(zone_dir(tmp_path, lambda z: z.update(withheld_last_end={"esett": "2026-10-24T18:45:00Z"})))
+    assert res.returncode != 0
+    assert "must not also have a series" in res.stderr
+
+
 def test_unconfirmed_zeros_need_an_esett_series(tmp_path):
     def breakit(z):
         del z["series"]["esett"]
