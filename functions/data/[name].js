@@ -1,5 +1,7 @@
 // Cloudflare Pages Function: GET /data/<file> — serves the collector's hourly files from the
-// `data` branch, so new data needs no redeploy. Cached at the edge for five minutes.
+// `data` branch, so new data needs no redeploy. Cached at the edge for five minutes: each
+// five-minute window asks upstream under its own URL, so Cloudflare cannot reuse a copy from an
+// older window (GitHub's own cache may still be up to five minutes old).
 const FILES = new Set(["summary.json", "revisions.json"]);
 // One 7-day detail file per price zone, for the zone panel.
 const ZONE_FILE = /^zone-(DK[12]|FI|NO[1-5]|SE[1-4])\.json$/;
@@ -31,7 +33,8 @@ export async function onRequestGet({ request, env, params }) {
   }
 
   // Cache only successful responses, so a missing branch or an upstream error is not pinned.
-  const upstream = await fetch(`${env.DATA_BASE_URL.replace(/\/$/, "")}/${name}`, {
+  const window = Math.floor(Date.now() / (TTL * 1000));
+  const upstream = await fetch(`${env.DATA_BASE_URL.replace(/\/$/, "")}/${name}?v=${window}`, {
     cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": TTL, "300-599": 0 } }
   });
   if (!upstream.ok) {
@@ -47,9 +50,15 @@ export async function onRequestGet({ request, env, params }) {
   if (!body || body.schema !== 1) {
     return json({ ok: false, error: "data unavailable" }, 502);
   }
+  // Which cache answered, and GitHub's cache age when the copy was fetched, for tracing a stale file.
+  const trace = {};
+  for (const [from, to] of [["cf-cache-status", "x-nbw-cf-cache"], ["source-age", "x-nbw-source-age"]]) {
+    const value = upstream.headers.get(from);
+    if (value) trace[to] = value;
+  }
   return new Response(text, {
     status: 200,
-    headers: { "content-type": "application/json", "cache-control": `public, max-age=${TTL}`, ...NOINDEX }
+    headers: { "content-type": "application/json", "cache-control": `public, max-age=${TTL}`, ...trace, ...NOINDEX }
   });
 }
 

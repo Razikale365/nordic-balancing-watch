@@ -8,6 +8,13 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
+// The upstream URL carries the number of the current five-minute window.
+function assertUpstream(url, name) {
+  const [path, query] = url.split("?v=");
+  assert.equal(path, `${BASE}/${name}`);
+  assert.ok(Math.abs(Number(query) - Math.floor(Date.now() / 300000)) <= 1, url);
+}
+
 function get(name, env) {
   const request = new Request(`https://nbw.example.pages.dev/data/${name}`);
   return onRequestGet({ request, env, params: { name } });
@@ -15,7 +22,7 @@ function get(name, env) {
 
 test("serves a valid file from the data branch with a cache header", async () => {
   globalThis.fetch = async (url) => {
-    assert.equal(url, `${BASE}/summary.json`);
+    assertUpstream(url, "summary.json");
     return new Response(JSON.stringify({ schema: 1, groups: [] }));
   };
   const res = await get("summary.json", { DATA_BASE_URL: BASE });
@@ -38,7 +45,7 @@ test("unknown file names are 404 and never fetched", async () => {
 
 test("serves a zone detail file for each price zone", async () => {
   globalThis.fetch = async (url) => {
-    assert.equal(url, `${BASE}/zone-NO2.json`);
+    assertUpstream(url, "zone-NO2.json");
     return new Response(JSON.stringify({ schema: 1, zone: "NO2" }));
   };
   const res = await get("zone-NO2.json", { DATA_BASE_URL: BASE });
@@ -58,4 +65,26 @@ test("bad upstream data is 502", async () => {
 test("without a data source it serves the static file", async () => {
   const env = { ASSETS: { fetch: async () => new Response("static") } };
   assert.equal(await (await get("summary.json", env)).text(), "static");
+});
+
+test("each five-minute window has its own upstream URL", async (t) => {
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(url);
+    return new Response(JSON.stringify({ schema: 1 }));
+  };
+  t.mock.timers.enable({ apis: ["Date"], now: 600000 });
+  for (const step of [0, 299999, 1]) {
+    t.mock.timers.tick(step);
+    await get("summary.json", { DATA_BASE_URL: BASE });
+  }
+  assert.deepEqual(urls, ["2", "2", "3"].map((v) => `${BASE}/summary.json?v=${v}`));
+});
+
+test("passes on which cache answered", async () => {
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ schema: 1 }), { headers: { "cf-cache-status": "HIT", "source-age": "12" } });
+  const res = await get("summary.json", { DATA_BASE_URL: BASE });
+  assert.equal(res.headers.get("x-nbw-cf-cache"), "HIT");
+  assert.equal(res.headers.get("x-nbw-source-age"), "12");
 });

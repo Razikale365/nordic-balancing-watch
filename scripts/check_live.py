@@ -216,7 +216,7 @@ def minutes_between(later, earlier):
     return (later - earlier).total_seconds() / 60
 
 
-def collector_findings(summary, zone_files, now, series=None):
+def collector_findings(summary, zone_files, now, series=None, traces=None):
     """Findings about our collector and site, from summary.json and the zone files."""
     out = []
     stale = []
@@ -227,7 +227,7 @@ def collector_findings(summary, zone_files, now, series=None):
             stale.append((name, int((now - generated).total_seconds() // 60)))
     if stale:
         listing = "; ".join(f"{n}: generated_at is {m} minutes old (limit {int(MAX_AGE.total_seconds() // 60)})"
-                            for n, m in stale)
+                            + (f" [{traces[n]}]" if traces and n in traces else "") for n, m in stale)
         out.append(Finding("data_age", "collector", True, None, (),
                            f"{listing}. The collector has probably stopped or cannot publish; check that its "
                            "service on the VM is running."))
@@ -328,7 +328,13 @@ def source_findings(series, now):
     return out
 
 
-def download(base, directory, fetch):
+class Body(bytes):
+    """A downloaded file that remembers which cache served it."""
+
+    trace = ""
+
+
+def download(base, directory, fetch, traces=None):
     """Save every data file into the directory; returns the problems met on the way."""
     errors = []
     for name in FILES:
@@ -342,13 +348,18 @@ def download(base, directory, fetch):
             errors.append(f"{name}: could not be downloaded ({e})")
             continue
         (Path(directory) / name).write_bytes(body)
+        if traces is not None and getattr(body, "trace", ""):
+            traces[name] = body.trace
     return errors
 
 
 def fetch_url(url):
     req = urllib.request.Request(url, headers={"User-Agent": "nbw-freshness-check", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=30) as res:
-        return res.read()
+        body = Body(res.read())
+        heads = (("cache", "x-nbw-cf-cache"), ("source age", "x-nbw-source-age"))
+        body.trace = ", ".join(f"{label} {res.headers[h]}" for label, h in heads if res.headers.get(h))
+        return body
 
 
 def read_json_object(path):
@@ -365,7 +376,8 @@ def run(base, fetch=fetch_url, now=None):
     now = now or datetime.now(timezone.utc)
     findings = []
     with tempfile.TemporaryDirectory() as tmp:
-        download_errors = download(base, tmp, fetch)
+        traces = {}
+        download_errors = download(base, tmp, fetch, traces)
         downloaded = {p.name for p in Path(tmp).iterdir()}
         # A file that could not be downloaded is already reported; check_data would only say "missing".
         contract_errors = [e for e in check_data.check_dir(tmp) if e.split(":")[0] in downloaded]
@@ -379,13 +391,13 @@ def run(base, fetch=fetch_url, now=None):
                 zone_files[z] = zf
         if not download_errors and not contract_errors and summary is not None:
             series = extract(summary, zone_files)
-            collector = collector_findings(summary, zone_files, now, series)
+            collector = collector_findings(summary, zone_files, now, series, traces)
             findings += collector
             if not any(f.kind == "fetching_stopped" for f in collector):
                 findings += source_findings(series, now)
         else:
             if summary is not None:
-                findings += collector_findings(summary, zone_files, now)
+                findings += collector_findings(summary, zone_files, now, traces=traces)
             findings.append(Finding("sources_unread", "sources", False, None, (),
                                     "The price files could not be read in this job; the next run checks again."))
     return findings
