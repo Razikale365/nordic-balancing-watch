@@ -288,6 +288,18 @@ def test_run_reports_stale_data_and_a_file_that_cannot_be_downloaded():
     assert [f.fails for f in found if f.kind == "sources_unread"] == [False]
 
 
+def test_a_stale_file_names_the_cache_that_served_it():
+    def fetch(url):
+        body = check_live.Body(serve_fixture(url))
+        if url.endswith("zone-NO3.json"):
+            body.trace = "cache HIT, source age 12"
+        return body
+    found = check_live.run("https://example.test", fetch, GENERATED + timedelta(hours=3))
+    message = [f for f in found if f.kind == "data_age"][0].message
+    assert "zone-NO3.json: generated_at is 180 minutes old (limit 45) [cache HIT, source age 12]" in message
+    assert message.count("[cache") == 1
+
+
 def test_run_reports_a_file_that_breaks_the_contract():
     def fetch(url):
         body = serve_fixture(url)
