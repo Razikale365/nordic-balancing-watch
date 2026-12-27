@@ -120,6 +120,14 @@ def check_summary(data, errors):
         for k in ("ok", "skipped", "error"):
             if not is_nonneg_int(polls.get(k)):
                 errors.append(f"{name}: polls_24h.{k} must be a non-negative integer")
+    if "forecast_polls_24h" in data:  # absent in files from an older collector
+        forecasts = data["forecast_polls_24h"]
+        if not isinstance(forecasts, dict):
+            errors.append(f"{name}: forecast_polls_24h must be an object")
+        else:
+            for k in ("ok", "skipped", "error"):
+                if not is_nonneg_int(forecasts.get(k)):
+                    errors.append(f"{name}: forecast_polls_24h.{k} must be a non-negative integer")
     check_http(data.get("http_24h"), errors)
     groups = data.get("groups")
     if not isinstance(groups, list):

@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check_data.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "data"
@@ -453,3 +455,21 @@ def test_bad_unconfirmed_zero_fails(tmp_path):
         res = run_check(make_dir(d, summary=breakit))
         assert res.returncode != 0
         assert text in res.stderr
+
+
+def test_forecast_counts_are_checked_when_present(tmp_path):
+    def valid(s):
+        s["forecast_polls_24h"] = {"ok": 96, "skipped": 0, "error": 0}
+    assert run_check(make_dir(tmp_path, summary=valid)).returncode == 0
+
+
+@pytest.mark.parametrize("value, message", [
+    ([1], "forecast_polls_24h must be an object"),
+    ({"ok": 1, "skipped": 0, "error": -1}, "forecast_polls_24h.error"),
+    ({"ok": 1, "error": 0}, "forecast_polls_24h.skipped"),
+])
+def test_bad_forecast_counts_fail(tmp_path, value, message):
+    def breakit(s):
+        s["forecast_polls_24h"] = value
+    res = run_check(make_dir(tmp_path, summary=breakit))
+    assert res.returncode != 0 and message in res.stderr

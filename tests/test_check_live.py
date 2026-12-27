@@ -5,6 +5,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "data"
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -95,6 +97,30 @@ def test_more_than_a_tenth_of_failed_checks_is_reported():
 def test_no_checks_at_all_is_not_a_failure_share():
     s = summary()
     s["polls_24h"] = {"ok": 0, "skipped": 0, "error": 0}
+    assert check_live.collector_findings(s, {}, GENERATED) == []
+
+
+def test_more_than_a_tenth_of_failed_forecast_checks_is_reported():
+    s = summary()
+    s["forecast_polls_24h"] = {"ok": 90, "skipped": 0, "error": 10}
+    assert check_live.collector_findings(s, {}, GENERATED) == []
+    s["forecast_polls_24h"] = {"ok": 89, "skipped": 0, "error": 11}
+    found = check_live.collector_findings(s, {}, GENERATED)
+    assert [f.kind for f in found] == ["forecast_errors"] and found[0].fails
+    assert "11 of 100 forecast checks" in found[0].message
+    # Its own part: the collector and price jobs stay green.
+    assert found[0].part == "forecasts"
+    assert check_live.render(found, "collector", io.StringIO(), io.StringIO()) == 0
+    assert check_live.render(found, "sources", io.StringIO(), io.StringIO()) == 0
+    assert check_live.render(found, "forecasts", io.StringIO(), io.StringIO()) == 1
+
+
+@pytest.mark.parametrize("value", [None, "x", {}, {"ok": 0, "skipped": 0, "error": 0}])
+def test_missing_or_empty_forecast_counts_raise_nothing(value):
+    s = summary()
+    s.pop("forecast_polls_24h", None)
+    assert check_live.collector_findings(s, {}, GENERATED) == []
+    s["forecast_polls_24h"] = value
     assert check_live.collector_findings(s, {}, GENERATED) == []
 
 
@@ -328,7 +354,8 @@ def test_run_asks_for_the_data_path_of_the_base_url():
 # ---- output and arguments ----
 
 def finding(kind, fails, source=None, message="m"):
-    part = "collector" if kind in check_live.KIND_ORDER[:5] else "sources"
+    part = "collector" if kind in check_live.KIND_ORDER[:6] else "sources"
+    part = "forecasts" if kind == "forecast_errors" else part
     return check_live.Finding(kind, part, fails, source, (), message)
 
 
