@@ -2,10 +2,10 @@
 """Check that the live site's data files are valid and fresh, and tell a collector fault from a
 provider's gap.
 
-Usage: check_live.py [--part collector|sources|all] [base URL]
+Usage: check_live.py [--part collector|forecasts|sources|all] [base URL]
 The base URL defaults to $NBW_BASE_URL, then https://nordic-balancing-watch.pages.dev.
 Downloads summary.json, revisions.json and the 12 zone files, validates them with check_data.py,
-and judges them in two parts. Every finding is printed as a GitHub annotation on stdout (an error
+and judges them in three parts. Every finding is printed as a GitHub annotation on stdout (an error
 when it fails the check, a warning when not) and as a PROBLEM: or WARNING: line on stderr. The
 exit code is 1 when a finding of the requested part fails, 2 for bad arguments, else 0.
 
@@ -15,6 +15,9 @@ Part "collector" (our collector or site is broken; fails on every run):
   data_age          summary.json or a zone file was generated more than 45 minutes ago;
   check_errors      more than 10% of the collector's polls in the last 24 hours failed;
   fetching_stopped  no provider has a current price in any zone although the files are fresh.
+
+Part "forecasts" (apart, so that it never holds back the price checks):
+  forecast_errors   more than 10% of the forecast polls in the last 24 hours failed.
 
 Part "sources" (provider prices; judged only on files that downloaded and passed check_data.py):
   zone_uncovered    a zone has no current price from any provider; fails on every run;
@@ -65,14 +68,15 @@ HEADLINES = {
     "contract": "Site data broken",
     "data_age": "Collector stopped publishing",
     "check_errors": "Collector polls failing",
+    "forecast_errors": "Forecast polls failing",
     "fetching_stopped": "Collector stopped fetching",
     "zone_uncovered": "Zone without a current price",
     "source_gap": "Provider behind - zones covered",
     "sources_unread": "Price files unreadable",
 }
 KIND_ORDER = list(HEADLINES)
-PARTS = ("collector", "sources", "all")
-USAGE = "usage: check_live.py [--part collector|sources|all] [base URL]"
+PARTS = ("collector", "forecasts", "sources", "all")
+USAGE = "usage: check_live.py [--part collector|forecasts|sources|all] [base URL]"
 
 
 @dataclass(frozen=True)
@@ -239,6 +243,14 @@ def collector_findings(summary, zone_files, now, series=None, traces=None):
                                f"summary.json: {polls['error']} of {total} checks in the last 24 hours failed "
                                f"({polls['error'] / total:.0%}, limit {MAX_ERROR_SHARE:.0%}). "
                                "Check the collector's log."))
+    forecasts = summary.get("forecast_polls_24h")
+    if isinstance(forecasts, dict) and all(check_data.is_nonneg_int(forecasts.get(k)) for k in ("ok", "skipped", "error")):
+        total = forecasts["ok"] + forecasts["skipped"] + forecasts["error"]
+        if total and forecasts["error"] / total > MAX_ERROR_SHARE:
+            out.append(Finding("forecast_errors", "forecasts", True, None, (),
+                               f"summary.json: {forecasts['error']} of {total} forecast checks in the last 24 hours "
+                               f"failed ({forecasts['error'] / total:.0%}, limit {MAX_ERROR_SHARE:.0%}). Forecasts "
+                               "missed now cannot be fetched later. Check the collector's log."))
     if series and not any(is_current(s) for s in series):
         out.append(Finding("fetching_stopped", "collector", True, None, (),
                            "No provider has a current price in any zone while the data files are fresh: the "
