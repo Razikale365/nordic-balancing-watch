@@ -88,3 +88,35 @@ test("passes on which cache answered", async () => {
   assert.equal(res.headers.get("x-nbw-cf-cache"), "HIT");
   assert.equal(res.headers.get("x-nbw-source-age"), "12");
 });
+
+test("retries a failed upstream request once, under a new URL", async () => {
+  for (const first of [() => new Response("slow down", { status: 429 }), () => { throw new Error("reset"); }]) {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return urls.length === 1 ? first() : new Response(JSON.stringify({ schema: 1 }));
+    };
+    const res = await get("summary.json", { DATA_BASE_URL: BASE });
+    assert.equal(res.status, 200);
+    assert.equal(urls.length, 2);
+    assert.equal(urls[1], `${urls[0]}&retry=1`);
+  }
+});
+
+test("a second failure is 502 and says what upstream answered", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response("slow down", { status: 429 });
+  };
+  let res = await get("summary.json", { DATA_BASE_URL: BASE });
+  assert.equal(res.status, 502);
+  assert.equal(res.headers.get("x-nbw-upstream-status"), "429");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(calls, 2);
+  globalThis.fetch = async () => {
+    throw new Error("reset");
+  };
+  res = await get("summary.json", { DATA_BASE_URL: BASE });
+  assert.equal(res.headers.get("x-nbw-upstream-status"), "network-error");
+});

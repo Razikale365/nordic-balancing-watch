@@ -36,6 +36,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -49,6 +50,7 @@ ZONES = ["DK1", "DK2", "FI", "NO1", "NO2", "NO3", "NO4", "NO5", "SE1", "SE2", "S
 FILES = ["summary.json", "revisions.json"] + [f"zone-{z}.json" for z in ZONES]
 MAX_AGE = timedelta(minutes=45)
 MAX_ERROR_SHARE = 0.10
+RETRY_DELAY_S = 10
 LATE_SLACK_MIN = 120
 P95_CAP_MIN = 240
 GAP_ESCALATE_MIN = 360  # a gap fails the check (first alert) from this age
@@ -354,10 +356,13 @@ def download(base, directory, fetch, traces=None):
         try:
             try:
                 body = fetch(url)
-            except Exception:  # one retry, so a single dropped request does not raise an alarm
+            except Exception:  # one retry, so a brief failure does not raise an alarm
+                time.sleep(RETRY_DELAY_S)
                 body = fetch(url)
         except Exception as e:  # a network error of any kind is a finding, not a crash
-            errors.append(f"{name}: could not be downloaded ({e})")
+            status = (getattr(e, "headers", None) or {}).get("x-nbw-upstream-status")
+            upstream = f"; upstream answered {status}" if status else ""
+            errors.append(f"{name}: could not be downloaded ({e}{upstream})")
             continue
         (Path(directory) / name).write_bytes(body)
         if traces is not None and getattr(body, "trace", ""):

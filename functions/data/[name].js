@@ -6,6 +6,8 @@ const FILES = new Set(["summary.json", "revisions.json"]);
 // One 7-day detail file per price zone, for the zone panel.
 const ZONE_FILE = /^zone-(DK[12]|FI|NO[1-5]|SE[1-4])\.json$/;
 const TTL = 300;
+// GitHub now and then fails a request that works a moment later.
+const RETRY_DELAY_MS = 1000;
 // Crawlers may fetch the files (search engines need them to render the page) but should not
 // list them as search results of their own. Function responses do not get the headers in
 // site/_headers, so the security headers are set here too.
@@ -15,11 +17,22 @@ const NOINDEX = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'"
 };
 
-function json(body, status) {
+function json(body, status, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store", ...NOINDEX }
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...headers, ...NOINDEX }
   });
+}
+
+// The upstream response, or null when the request itself failed.
+async function fetchUpstream(url) {
+  try {
+    return await fetch(url, {
+      cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": TTL, "300-599": 0 } }
+    });
+  } catch {
+    return null;
+  }
 }
 
 export async function onRequestGet({ request, env, params }) {
@@ -34,11 +47,16 @@ export async function onRequestGet({ request, env, params }) {
 
   // Cache only successful responses, so a missing branch or an upstream error is not pinned.
   const window = Math.floor(Date.now() / (TTL * 1000));
-  const upstream = await fetch(`${env.DATA_BASE_URL.replace(/\/$/, "")}/${name}?v=${window}`, {
-    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": TTL, "300-599": 0 } }
-  });
-  if (!upstream.ok) {
-    return json({ ok: false, error: "data unavailable" }, 502);
+  const url = `${env.DATA_BASE_URL.replace(/\/$/, "")}/${name}?v=${window}`;
+  let upstream = await fetchUpstream(url);
+  if (!upstream?.ok) {
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    upstream = await fetchUpstream(`${url}&retry=1`);
+  }
+  if (!upstream?.ok) {
+    // Says what upstream answered, so a failed check can tell the causes apart.
+    const status = String(upstream?.status ?? "network-error");
+    return json({ ok: false, error: "data unavailable" }, 502, { "x-nbw-upstream-status": status });
   }
   const text = await upstream.text();
   let body;
