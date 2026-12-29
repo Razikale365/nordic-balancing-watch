@@ -2,6 +2,7 @@
 import io
 import json
 import sys
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -269,6 +270,38 @@ def test_extract_ignores_other_providers_and_skips_missing_zone_files():
 
 
 # ---- running against files ----
+
+@pytest.fixture(autouse=True)
+def no_retry_wait(monkeypatch):
+    monkeypatch.setattr(check_live, "RETRY_DELAY_S", 0)
+
+
+def test_a_failed_download_waits_then_names_the_upstream_status(monkeypatch):
+    waits = []
+    monkeypatch.setattr(check_live.time, "sleep", waits.append)
+    monkeypatch.setattr(check_live, "RETRY_DELAY_S", 10)
+
+    def fetch(url):
+        if url.endswith("/summary.json"):
+            raise urllib.error.HTTPError(url, 502, "Bad Gateway", {"x-nbw-upstream-status": "429"}, None)
+        return serve_fixture(url)
+    found = check_live.run("https://example.test", fetch, GENERATED)
+    messages = [f.message for f in found if f.kind == "download"]
+    assert waits == [10]
+    assert messages == ["summary.json: could not be downloaded (HTTP Error 502: Bad Gateway; upstream answered 429)"]
+
+
+def test_a_download_that_succeeds_on_the_retry_is_not_a_finding():
+    failed = []
+
+    def fetch(url):
+        if url.endswith("/summary.json") and not failed:
+            failed.append(url)
+            raise OSError("reset")
+        return serve_fixture(url)
+    found = check_live.run("https://example.test", fetch, GENERATED + timedelta(minutes=5))
+    assert failed and not [f for f in found if f.kind == "download"]
+
 
 def serve_fixture(url):
     """Stands in for the network: the fixture's files, with its one zone file under every zone name."""
